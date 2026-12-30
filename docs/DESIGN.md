@@ -15,50 +15,60 @@ same files, same dictionary, median of 5 runs.
 
 ## 2. Speed
 - Encode: multithreaded LZMA2 — split into independent chunks across all cores
-  (SDK MtCoder path audited, then replaced if scaling < 80% at 4 threads).
-- Decode: multithreaded LZMA2 chunk decode (SDK has Lzma2DecMt — benchmark it first).
-- Fast presets (-0..-2) must beat `xz -0` throughput by >= 20% at equal-or-better ratio.
-- SIMD CRC32/CRC64 (SDK has opt asm/C paths — enable and verify, don't assume).
+  (like xz `-T0`, target: encode ≥ 90% of xz `-T0` speed at matched presets).
+- Decode: multithreaded LZMA2 (like xz `-T0`, decode of chunked files).
+- Match finder in the encoder is the bottleneck to profile first; SIMD for
+  match verification and CRC, not premature vectorised parsing.
+- `pandaco_xz`-compatible CLI where it does not hurt: `pandaco e|d|t|l`,
+  streaming stdin/stdout, `.xz`-format-compatible output where applicable.
 
-## 3. Compatibility
-- Read/write: raw LZMA1, .lzma, LZMA2, and .xz containers (SDK XzEnc/XzDec base).
-- Full SDK lc/lp/pb and dictionary range, including streams liblzma rejects.
-- `pandaco --test` verifies .xz files made by xz, and xz must verify ours at
-  matched settings — both directions in CI.
+## 3. Safety
+- No `unsafe` blocks in Rust components; C code built with `-Wall -Wextra
+  -Werror`, ASan/UBSan/MSan in CI for the test suite.
+- Fuzzing: round-trip, delta, and malformed-header corpora; every crash is a
+  blocker until fixed.
+- All external input is length-checked before parsing; no `malloc` without
+  size validation; dictionary size clamped to available memory.
 
 ## 4. API and CLI
-- Clean C11 streaming API in `include/pandaco/pandaco.h`: init once, no global
-  state, explicit allocator, thread-safe per-stream, safe to re-initialise a
-  stream (the exact thing liblzma's MT encoder got wrong in 5.8.5 notes).
-- CLI parity with xz flags where sensible (`-z -d -t -k -c -T -l -v`),
-  plus `--json` stats, proper `--help` per mode, errors to stderr, non-zero
-  exit on bad input. (Lessons carried over from the 7ZLAF CLI #44 findings.)
-- No silent ignoring of unknown flags or bad values.
+- **Library name: `libbamboozmr`** (30 Dec 2026 — bamboo + ooze + ZMR: the panda's food, Ace's slime, and the range coder, with a nod to "bamboozle". Picked by Ace from the full candidate list and agreed by Benjamin). Build target `bamboozmr`, producing `libbamboozmr.a` / `libbamboozmr.so` on POSIX and `bamboozmr.dll` / `bamboozmr.lib` on Windows; pkg-config file `libbamboozmr.pc`, CMake package `Bamboozmr`.
+  The ZMR tail is deliberate and technically accurate: LZMA's entropy coder has always been a range encoder (range coding being the patent-free implementation of arithmetic coding) — there was never an official "LZMR" rename upstream, but our coder is a range coder and the name says so.
+  The public header and C API prefix stay `pandaco` (`pandaco.h`, `pandaco_*`) — the library's file name and the API namespace are deliberately separate, as with liblzma's `lzma.h`.
+- Clean C11 streaming API: `pandaco_stream`, `pandaco_compress`,
+  `pandaco_decompress`, no global state, no hidden allocations.
+- Rust bindings after the C API is stable; Python bindings via `ctypes`
+  initially, `PyO3` later if demand warrants.
+- CLI `pandaco` and library `libpandaco` share the same core; the CLI is a
+  thin wrapper, not a separate implementation.
 
-## 5. Safety — regression tests named after the XZ 5.8.5 fixes
-- T1: LZMA2 encode at every dictionary size from 4 KiB up, incl. <64 KiB,
-  round-trip byte-exact (would catch GHSA-vhhh-g38j-pr8q class bugs).
-- T2: BCJ x86 filter on crafted branch-dense inputs, single + multithreaded.
-- T3: Re-initialise and reuse MT encoder/decoder streams 1,000x, fuzzed sizes.
-- General: ASan/UBSan CI, fuzz harness on decoder from day one — decoders
-  eat untrusted files, encoders mostly don't.
+## 5. Compatibility
+- `.xz` format output byte-identical to xz at matched presets where possible;
+  `.lzma` (alone) format supported for legacy.
+- CLI flags: mirror xz where sensible (`-0`..`-9`, `-e`, `-T`, `-k`, `-c`,
+  `-v`, `--check=crc64|sha256`, `--format=xz|lzma`).
+- Library API: stable ABI from 1.0; versioned symbols on Linux.
 
-## 6. Presets (draft)
-| Preset | Dict | Finder | Threads | Goal |
-|---|---|---|---|---|
-| -0 | 256 KiB | hc3 fast | 1 | beat xz -0 speed |
-| -3 | 4 MiB | hc4 | auto | default sweet spot |
-| -6 | 8 MiB | bt4 | auto | xz -6 parity setting, beat its ratio |
-| -9e | 64-256 MiB | optimal parse | auto | max ratio, time is secondary |
+## 6. What we will not do (yet)
+- No `.7z` archive format in v1; `.xz`/`.lzma` streams only.
+- No new entropy coder in v1: range coding as in SDK, optimised, not replaced.
+- No async API in v1; streaming is synchronous with caller-managed threads.
 
-## Non-goals for v0.1
-- No new container format. Win on the existing formats first.
-- No GUI. CLI + library only.
+## Benchmark protocol
+| Corpus | Size | Notes |
+|---|---|---|
+| enwik9 | 1 GiB | Wikipedia text, ratio test |
+| silesia | 211 MiB | Mixed, standard corpus |
+| linux-6.x.tar | ~1 GiB | Real-world tarball |
+| random.bin | 100 MiB | Incompressible, speed floor |
 
-## Direction change, 30 Dec 2026 (Benjamin)
-- The repo goes **public** on GitHub (supersedes "keep it local until
-  v0.1 benchmarks").
-- liblzma's updates since the SDK fork are to be reverse-engineered into
-  PandaCo — see docs/REVERSE-ENGINEERING.md. Legal basis checked the same
-  day: liblzma in XZ 5.8.5 is 0BSD (condition-free); GPL/LGPL parts of
-  XZ Utils stay excluded. Provenance is tracked in docs/PROVENANCE.md.
+Method: `bench/run.sh` builds both PandaCo and xz 5.8.5 from source on the
+same machine, runs each preset 5×, reports median ratio, encode/decode
+throughput, peak RSS, and CPU time. No cherry-picking: all presets, all
+corpora, published as CSV + summary table.
+
+## Roadmap
+- v0.1 — Baseline parity: SDK build, `pandaco` CLI wrapping SDK encoder,
+  round-trip tests, bench harness live.
+- v0.2 — Optimal parsing + hybrid match finder, `-9e`-class presets.
+- v0.3 — Multithreaded LZMA2 encode/decode, SIMD match verification.
+- v1.0 — Stable C API + Rust bindings, `.xz` byte-compat verified, fuzz-clean.
