@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/pandaco-logo.png" width="220" alt="PandaCo LZMA logo">
+  <img src="assets/pandaco-logo.png?v=3" width="220" alt="PandaCo LZMA logo">
 </p>
 
 # PandaCo LZMA
