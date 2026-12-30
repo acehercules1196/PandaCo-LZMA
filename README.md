@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/pandaco-logo.png" width="220" alt="PandaCo LZMA logo">
+</p>
+
 # PandaCo LZMA
 
 A ground-up LZMA / LZMA2 compressor and library, based on the **public-domain
