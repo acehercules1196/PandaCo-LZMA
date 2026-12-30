@@ -8,6 +8,8 @@ A ground-up LZMA / LZMA2 compressor and library, based on the **public-domain
 LZMA SDK 26.07** from 7-Zip (Igor Pavlov), engineered to beat **XZ Utils /
 liblzma** on ratio, speed, threading, safety and API ergonomics.
 
+The library itself is **libbamboozmr** — bamboo + ooze + ZMR: the panda's food, Ace's slime, and the range coder at the algorithm's heart (with a nod to "bamboozle"). The name was Ace's pick from the project's naming session, agreed by Benjamin.
+
 Separate project from 7ZLAF Studio Portable. No XZ Utils code is copied:
 the baseline is the public-domain SDK, and new code is written for PandaCo.
 
