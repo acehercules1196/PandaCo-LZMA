@@ -1,0 +1,20 @@
+xz (XZ Utils) 5.8.5
+liblzma 5.8.5
+
+== binary.tar (17725440) ==
+{'tool': 'sdk-baseline', 'format': 'lzma1', 'out': 4821960, 'ratio': 0.272, 'enc_s': 29.447, 'dec_s': 1.501, 'roundtrip_ok': True}
+{'tool': 'xz585 -0', 'format': 'lzma', 'out': 5875822, 'ratio': 0.3315, 'enc_s': 5.884, 'dec_s': 1.9, 'roundtrip_ok': None}
+{'tool': 'xz585 -3', 'format': 'lzma', 'out': 5330464, 'ratio': 0.3007, 'enc_s': 26.55, 'dec_s': 1.3, 'roundtrip_ok': None}
+{'tool': 'xz585 -6', 'format': 'lzma', 'out': 4877290, 'ratio': 0.2752, 'enc_s': 45.095, 'dec_s': 1.3, 'roundtrip_ok': None}
+{'tool': 'xz585 -9e', 'format': 'lzma', 'out': 4820036, 'ratio': 0.2719, 'enc_s': 49.675, 'dec_s': 1.088, 'roundtrip_ok': None}
+{'tool': 'xz585 -0', 'format': 'xz', 'out': 5955572, 'ratio': 0.336, 'enc_s': 1.45, 'dec_s': 0.312, 'roundtrip_ok': None}
+{'tool': 'xz585 -6', 'format': 'xz', 'out': 4878104, 'ratio': 0.2752, 'enc_s': 31.346, 'dec_s': 1.187, 'roundtrip_ok': None}
+== code.tar (12513280) ==
+{'tool': 'sdk-baseline', 'format': 'lzma1', 'out': 1509252, 'ratio': 0.1206, 'enc_s': 12.278, 'dec_s': 0.6, 'roundtrip_ok': True}
+{'tool': 'xz585 -0', 'format': 'lzma', 'out': 1984146, 'ratio': 0.1586, 'enc_s': 1.923, 'dec_s': 0.4, 'roundtrip_ok': None}
+{'tool': 'xz585 -3', 'format': 'lzma', 'out': 1686943, 'ratio': 0.1348, 'enc_s': 8.0, 'dec_s': 0.35, 'roundtrip_ok': None}
+{'tool': 'xz585 -6', 'format': 'lzma', 'out': 1472672, 'ratio': 0.1177, 'enc_s': 19.603, 'dec_s': 0.348, 'roundtrip_ok': None}
+{'tool': 'xz585 -9e', 'format': 'lzma', 'out': 1452000, 'ratio': 0.116, 'enc_s': 28.398, 'dec_s': 0.401, 'roundtrip_ok': None}
+{'tool': 'xz585 -0', 'format': 'xz', 'out': 2012376, 'ratio': 0.1608, 'enc_s': 1.394, 'dec_s': 0.402, 'roundtrip_ok': None}
+{'tool': 'xz585 -6', 'format': 'xz', 'out': 1472948, 'ratio': 0.1177, 'enc_s': 19.0, 'dec_s': 0.4, 'roundtrip_ok': None}
+DONE /home/hatch/workspace/projects/PandaCo-LZMA/bench/results/xz585.json

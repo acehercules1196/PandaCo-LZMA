@@ -1,0 +1,33 @@
+# PandaCo LZMA
+
+A ground-up LZMA / LZMA2 compressor and library, based on the **public-domain
+LZMA SDK 26.07** from 7-Zip (Igor Pavlov), engineered to beat **XZ Utils /
+liblzma** on ratio, speed, threading, safety and API ergonomics.
+
+Separate project from 7ZLAF Studio Portable. No XZ Utils code is copied:
+the baseline is the public-domain SDK, and new code is written for PandaCo.
+
+## Status
+v0.0.1 scaffold — 30 Dec 2026
+- SDK 26.07 downloaded and checksum-verified (see `docs/BASELINE.md`)
+- SDK extracted under `vendor/` (git-ignored; re-fetch with `scripts/fetch-sdk.sh`)
+- Design, targets and benchmark protocol written before any optimisation claims
+
+## The bar: XZ Utils 5.8.5
+Latest upstream found 30 Dec 2026: **5.8.5 (2026-12-03)**.
+We do not claim "better" until `bench/` shows it, on the same machine,
+same corpora, same dictionary sizes. Targets are in `docs/DESIGN.md`.
+
+## Build the upstream baseline first
+```sh
+scripts/fetch-sdk.sh          # verifies SHA-256, extracts to vendor/
+scripts/build-baseline.sh     # builds the SDK's own LzmaUtil as-is
+tests/roundtrip.sh            # encode/decode round-trip vs xz
+```
+
+## Layout
+- `include/pandaco/` — public C11 API (to be designed, docs/DESIGN.md §4)
+- `src/` — PandaCo code (new, not SDK copies once the fork point is tagged)
+- `vendor/` — pristine SDK, git-ignored, checksum-pinned
+- `bench/` — benchmark harness and corpora notes
+- `docs/` — baseline facts, design, roadmap

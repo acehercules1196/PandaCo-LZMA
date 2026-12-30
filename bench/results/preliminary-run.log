@@ -1,0 +1,10 @@
+== binary.tar (17725440 bytes) ==
+{'tool': 'sdk-baseline (default, 1T)', 'format': 'lzma1', 'in_bytes': 17725440, 'out_bytes': 4821960, 'ratio': 0.272, 'enc_s': 6.835, 'dec_s': 0.528, 'enc_MBps': 2.6, 'dec_MBps': 33.6, 'roundtrip_ok': True}
+{'tool': 'xz -0 --format=lzma', 'format': 'lzma', 'in_bytes': 17725440, 'out_bytes': 5875822, 'ratio': 0.3315, 'enc_s': 1.615, 'dec_s': 0.572, 'enc_MBps': 11.0, 'dec_MBps': 31.0, 'roundtrip_ok': None}
+{'tool': 'xz -3 --format=lzma', 'format': 'lzma', 'in_bytes': 17725440, 'out_bytes': 5330464, 'ratio': 0.3007, 'enc_s': 7.044, 'dec_s': 0.558, 'enc_MBps': 2.5, 'dec_MBps': 31.7, 'roundtrip_ok': None}
+{'tool': 'xz -6 --format=lzma', 'format': 'lzma', 'in_bytes': 17725440, 'out_bytes': 4877290, 'ratio': 0.2752, 'enc_s': 14.034, 'dec_s': 0.482, 'enc_MBps': 1.3, 'dec_MBps': 36.8, 'roundtrip_ok': None}
+{'tool': 'xz -9e --format=lzma', 'format': 'lzma', 'in_bytes': 17725440, 'out_bytes': 4820036, 'ratio': 0.2719, 'enc_s': 15.041, 'dec_s': 0.508, 'enc_MBps': 1.2, 'dec_MBps': 34.9, 'roundtrip_ok': None}
+{'tool': 'xz -6 --format=xz', 'format': 'xz', 'in_bytes': 17725440, 'out_bytes': 4878096, 'ratio': 0.2752, 'enc_s': 12.612, 'dec_s': 0.495, 'enc_MBps': 1.4, 'dec_MBps': 35.8, 'roundtrip_ok': None}
+{'tool': 'xz -6 --format=xz -T0', 'format': 'xz', 'in_bytes': 17725440, 'out_bytes': 4878104, 'ratio': 0.2752, 'enc_s': 13.148, 'dec_s': 1.014, 'enc_MBps': 1.3, 'dec_MBps': 17.5, 'roundtrip_ok': None}
+{'tool': 'xz -0 --format=xz', 'format': 'xz', 'in_bytes': 17725440, 'out_bytes': 5876772, 'ratio': 0.3315, 'enc_s': 7.609, 'dec_s': 2.51, 'enc_MBps': 2.3, 'dec_MBps': 7.1, 'roundtrip_ok': None}
+== code.tar (12513280 bytes) ==

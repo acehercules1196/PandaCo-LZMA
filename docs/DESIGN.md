@@ -1,0 +1,64 @@
+# PandaCo LZMA — Design and "better than XZ" targets
+
+No target counts as met until the bench harness reproduces it. Same machine,
+same files, same dictionary, median of 5 runs.
+
+## 1. Compression ratio
+- Optimal-parsing encoder mode beyond SDK `LzmaEnc`: price-based parsing with
+  full rep-match / short-rep cost modelling at high presets.
+- Match finder: keep SDK bt4, add a radix / hash-chain hybrid for mid presets
+  and a lazy-deep search for `-9e`-class presets.
+- Larger effective dictionaries (up to 1.5 GiB like xz `--dict=1536MiB`, and
+  test 4 GiB on 64-bit) with memory use reported honestly per preset.
+- Per-block dictionary reset choice for LZMA2 chunks (solid vs independent)
+  chosen by measured gain, not fixed policy.
+
+## 2. Speed
+- Encode: multithreaded LZMA2 — split into independent chunks across all cores
+  (SDK MtCoder path audited, then replaced if scaling < 80% at 4 threads).
+- Decode: multithreaded LZMA2 chunk decode (SDK has Lzma2DecMt — benchmark it first).
+- Fast presets (-0..-2) must beat `xz -0` throughput by >= 20% at equal-or-better ratio.
+- SIMD CRC32/CRC64 (SDK has opt asm/C paths — enable and verify, don't assume).
+
+## 3. Compatibility
+- Read/write: raw LZMA1, .lzma, LZMA2, and .xz containers (SDK XzEnc/XzDec base).
+- Full SDK lc/lp/pb and dictionary range, including streams liblzma rejects.
+- `pandaco --test` verifies .xz files made by xz, and xz must verify ours at
+  matched settings — both directions in CI.
+
+## 4. API and CLI
+- Clean C11 streaming API in `include/pandaco/pandaco.h`: init once, no global
+  state, explicit allocator, thread-safe per-stream, safe to re-initialise a
+  stream (the exact thing liblzma's MT encoder got wrong in 5.8.5 notes).
+- CLI parity with xz flags where sensible (`-z -d -t -k -c -T -l -v`),
+  plus `--json` stats, proper `--help` per mode, errors to stderr, non-zero
+  exit on bad input. (Lessons carried over from the 7ZLAF CLI #44 findings.)
+- No silent ignoring of unknown flags or bad values.
+
+## 5. Safety — regression tests named after the XZ 5.8.5 fixes
+- T1: LZMA2 encode at every dictionary size from 4 KiB up, incl. <64 KiB,
+  round-trip byte-exact (would catch GHSA-vhhh-g38j-pr8q class bugs).
+- T2: BCJ x86 filter on crafted branch-dense inputs, single + multithreaded.
+- T3: Re-initialise and reuse MT encoder/decoder streams 1,000x, fuzzed sizes.
+- General: ASan/UBSan CI, fuzz harness on decoder from day one — decoders
+  eat untrusted files, encoders mostly don't.
+
+## 6. Presets (draft)
+| Preset | Dict | Finder | Threads | Goal |
+|---|---|---|---|---|
+| -0 | 256 KiB | hc3 fast | 1 | beat xz -0 speed |
+| -3 | 4 MiB | hc4 | auto | default sweet spot |
+| -6 | 8 MiB | bt4 | auto | xz -6 parity setting, beat its ratio |
+| -9e | 64-256 MiB | optimal parse | auto | max ratio, time is secondary |
+
+## Non-goals for v0.1
+- No new container format. Win on the existing formats first.
+- No GUI. CLI + library only.
+
+## Direction change, 30 Dec 2026 (Benjamin)
+- The repo goes **public** on GitHub (supersedes "keep it local until
+  v0.1 benchmarks").
+- liblzma's updates since the SDK fork are to be reverse-engineered into
+  PandaCo — see docs/REVERSE-ENGINEERING.md. Legal basis checked the same
+  day: liblzma in XZ 5.8.5 is 0BSD (condition-free); GPL/LGPL parts of
+  XZ Utils stay excluded. Provenance is tracked in docs/PROVENANCE.md.

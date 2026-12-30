@@ -1,0 +1,6 @@
+vendor/
+build/
+*.o
+bench/corpora/*.tar
+bench/corpora/*.txt
+bench/corpora-small/
