@@ -19,7 +19,13 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#define PANDACO_ISATTY(fd) _isatty(fd)
+#else
 #include <unistd.h>
+#define PANDACO_ISATTY(fd) isatty(fd)
+#endif
 
 typedef struct {
     bool colour;
@@ -41,7 +47,7 @@ static inline pandaco_theme pandaco_theme_detect(void)
     memset(&t, 0, sizeof t);
     const char *no_color = getenv("NO_COLOR");
     const char *term = getenv("TERM");
-    t.colour = isatty(1) && !(no_color && *no_color) &&
+    t.colour = PANDACO_ISATTY(1) && !(no_color && *no_color) &&
                term && *term && strcmp(term, "dumb") != 0;
     const char *lang = getenv("LANG");
     t.utf8 = lang && (strstr(lang, "UTF-8") || strstr(lang, "utf8"));

@@ -16,8 +16,21 @@ project's naming session, agreed by Benjamin.
 Separate project from 7ZLAF Studio Portable. No XZ Utils code is copied:
 the baseline is the public-domain SDK, and new code is written for PandaCo.
 
+## Building the CLI
+
+```sh
+scripts/fetch-sdk.sh          # download, verify and extract the LZMA SDK
+cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cli       # produces build/cli/pandaco (pandaco.exe on Windows)
+```
+
+Works on Linux (gcc/clang) and Windows (MSVC or MinGW via CMake).
+The CLI compresses/decompresses the classic .lzma format
+(interoperable with `xz --format=lzma`), presets -0..-9, -z/-d/-t,
+--json stats, strict flag checking, DOS theme and banner per DESIGN.
+
 ## Status
-v0.0.2-alpha — 30 Dec 2026
+v0.0.3-alpha — 30 Dec 2026
 - SDK 26.07 downloaded and checksum-verified (see `docs/BASELINE.md`)
 - SDK extracted under `vendor/` (git-ignored; re-fetch with `scripts/fetch-sdk.sh`)
 - Design, targets and benchmark protocol written before any optimisation claims
