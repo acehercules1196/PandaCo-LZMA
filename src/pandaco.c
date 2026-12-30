@@ -39,7 +39,7 @@
 #include "cli_theme.h"
 #include "logo_ascii.h"
 
-#define PANDACO_VERSION "0.1.0-alpha"
+#define PANDACO_VERSION "0.0.4-alpha"
 
 static const ISzAlloc *const g_alloc_ptr = &g_Alloc;
 #define g_alloc (*g_alloc_ptr)
@@ -97,7 +97,7 @@ static uint64_t get_le64(const unsigned char *b)
 
 /* ---------- encode ---------- */
 static int do_encode(FILE *in, FILE *out, const Preset *pr, int size_known,
-                     uint64_t in_size, uint64_t *out_bytes)
+                     uint64_t in_size, uint64_t *in_bytes, uint64_t *out_bytes)
 {
     CLzmaEncHandle enc = LzmaEnc_Create(&g_alloc);
     if (!enc) return 1;
@@ -123,6 +123,7 @@ static int do_encode(FILE *in, FILE *out, const Preset *pr, int size_known,
     FileOut fout; fout.vt.Write = FileOut_Write; fout.f = out; fout.total = 0; fout.err = 0;
     res = LzmaEnc_Encode(enc, &fout.vt, &fin.vt, NULL, &g_alloc, &g_alloc);
     LzmaEnc_Destroy(enc, &g_alloc, &g_alloc);
+    if (in_bytes) *in_bytes = fin.total;
     if (out_bytes) *out_bytes = fout.total + header_size + 8;
     return (res == SZ_OK && !fin.err && !fout.err) ? 0 : 1;
 }
@@ -130,7 +131,8 @@ static int do_encode(FILE *in, FILE *out, const Preset *pr, int size_known,
 /* ---------- decode (also used for -t with out == NULL) ---------- */
 #define DEC_IN  (1u << 15)
 #define DEC_OUT (1u << 15)
-static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_bytes)
+static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_bytes,
+                     int *trailing)
 {
     unsigned char header[LZMA_PROPS_SIZE + 8];
     if (!read_exact(in, header, sizeof header)) return 1;
@@ -183,6 +185,14 @@ static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_byte
             if (rc != 0 && in_processed == 0 && out_processed == 0) break;
         }
     }
+    if (rc == 0 && trailing) {
+        /* a clean stream must end the input: anything left over,
+         * buffered or still unread, is trailing garbage (xz rejects it) */
+        *trailing = 0;
+        if (in_size > in_pos) *trailing = 1;
+        else if (fgetc(in) != EOF) *trailing = 1;
+        if (*trailing) rc = 1;
+    }
     LzmaDec_Free(&dec, &g_alloc);
     if (in_bytes) *in_bytes = total_in;
     if (out_bytes) *out_bytes = total_out;
@@ -191,9 +201,18 @@ static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_byte
 
 /* ---------- CLI ---------- */
 static const char *kLongOpts[] = {
-    "compress", "decompress", "test", "stdout", "keep", "verbose",
+    "compress", "decompress", "test", "stdout", "keep", "force", "verbose",
     "quiet", "json", "no-banner", "help", "version", NULL
 };
+static void json_escape(FILE *f, const char *s)
+{
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
+        else if (c < 0x20) fprintf(f, "\\u%04x", c);
+        else fputc(c, f);
+    }
+}
 static int lev_dist(const char *a, const char *b)
 {
     size_t la = strlen(a), lb = strlen(b);
@@ -232,6 +251,7 @@ static void print_help(const pandaco_theme *t)
     printf("  -0 .. -9           preset (default -6)\n");
     printf("  -c, --stdout       write to standard output\n");
     printf("  -k, --keep         keep input files (always, in this version)\n");
+    printf("  -f, --force        overwrite existing output files\n");
     printf("      --json         print one JSON stats line per file\n");
     printf("      --no-banner    suppress the startup banner\n");
     printf("  -v, --verbose      verbose\n");
@@ -240,6 +260,15 @@ static void print_help(const pandaco_theme *t)
     printf("  -V, --version      version\n");
     printf("\nFormat: classic .lzma (LZMA1). Input files are never deleted.\n");
 }
+
+#ifdef _WIN32
+UINT pc_saved_out_cp = 0, pc_saved_in_cp = 0;
+void pc_restore_cp(void)
+{
+    if (pc_saved_out_cp) SetConsoleOutputCP(pc_saved_out_cp);
+    if (pc_saved_in_cp) SetConsoleCP(pc_saved_in_cp);
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -252,10 +281,19 @@ int main(int argc, char **argv)
         if (h && GetConsoleMode(h, &mode))
             SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
+    /* The banner's half-block glyphs are UTF-8; the legacy console
+     * (PowerShell 5.1 / conhost) defaults to an OEM codepage and would
+     * mangle them, so switch the console to UTF-8 for our run and
+     * restore the original codepages on exit. */
+    pc_saved_out_cp = GetConsoleOutputCP();
+    pc_saved_in_cp = GetConsoleCP();
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    atexit(pc_restore_cp);
 #endif
     pandaco_theme theme = pandaco_theme_detect();
     int mode = 'z';           /* z, d or t */
-    int level = 6, to_stdout = 0, json = 0, no_banner = 0, verbose = 0;
+    int level = 6, to_stdout = 0, json = 0, no_banner = 0, verbose = 0, force = 0;
     const char *files[256]; int nfiles = 0;
     int end_opts = 0;
 
@@ -273,6 +311,7 @@ int main(int argc, char **argv)
             else if (strcmp(name, "test") == 0) mode = 't';
             else if (strcmp(name, "stdout") == 0) to_stdout = 1;
             else if (strcmp(name, "keep") == 0) { /* always kept */ }
+            else if (strcmp(name, "force") == 0) force = 1;
             else if (strcmp(name, "verbose") == 0) verbose = 1;
             else if (strcmp(name, "quiet") == 0) verbose = 0;
             else if (strcmp(name, "json") == 0) json = 1;
@@ -299,6 +338,7 @@ int main(int argc, char **argv)
                 case 't': mode = 't'; break;
                 case 'c': to_stdout = 1; break;
                 case 'k': break;
+                case 'f': force = 1; break;
                 case 'v': verbose = 1; break;
                 case 'q': verbose = 0; break;
                 case 'h': print_help(&theme); return 0;
@@ -352,36 +392,45 @@ int main(int argc, char **argv)
                     fclose(in); failures++; continue;
                 }
             }
+            if (!force) {
+                FILE *ex = fopen(out_name, "rb");
+                if (ex) {
+                    fclose(ex);
+                    fprintf(stderr, "pandaco: %s: already exists (use --force to overwrite)\n", out_name);
+                    fclose(in); failures++; continue;
+                }
+            }
             out = fopen(out_name, "wb");
             if (!out) { fprintf(stderr, "pandaco: %s: cannot create\n", out_name); fclose(in); failures++; continue; }
         }
 
-        uint64_t ib = 0, ob = 0; int rc;
+        uint64_t ib = 0, ob = 0; int rc; int trailing = 0;
         if (mode == 'z') {
             rc = do_encode(in, out, &kPresets[level], size_known,
-                           size_known ? in_size : 0, &ob);
-            ib = size_known ? in_size : 0;
-            if (!size_known) { /* stdin: count via ftell not possible; report out only */ }
+                           size_known ? in_size : 0, &ib, &ob);
         } else {
-            rc = do_decode(in, mode == 't' ? NULL : out, &ib, &ob);
+            rc = do_decode(in, mode == 't' ? NULL : out, &ib, &ob, &trailing);
         }
         if (!use_stdin) fclose(in);
         if (out_name[0]) fclose(out);
         if (rc != 0) {
-            fprintf(stderr, "pandaco: %s: %s error\n", name,
-                    mode == 'z' ? "compression" : "data");
+            fprintf(stderr, "pandaco: %s: %s\n", name,
+                    mode == 'z' ? "compression error"
+                                : (trailing ? "trailing garbage after stream" : "data error"));
             if (out_name[0]) remove(out_name);
             failures++;
             continue;
         }
         if (json) {
             FILE *jf = to_stdout ? stderr : stdout;
+            fprintf(jf, "{\"file\":\"");
+            json_escape(jf, name);
             if (mode == 'z')
-                fprintf(jf, "{\"file\":\"%s\",\"mode\":\"compress\",\"preset\":%d,\"out\":%llu}\n",
-                        name, level, (unsigned long long)ob);
+                fprintf(jf, "\",\"mode\":\"compress\",\"preset\":%d,\"in\":%llu,\"out\":%llu}\n",
+                        level, (unsigned long long)ib, (unsigned long long)ob);
             else
-                fprintf(jf, "{\"file\":\"%s\",\"mode\":\"%s\",\"in\":%llu,\"out\":%llu}\n",
-                        name, mode == 'd' ? "decompress" : "test",
+                fprintf(jf, "\",\"mode\":\"%s\",\"in\":%llu,\"out\":%llu}\n",
+                        mode == 'd' ? "decompress" : "test",
                         (unsigned long long)ib, (unsigned long long)ob);
         } else if (verbose) {
             fprintf(stderr, "%s: ok\n", name);

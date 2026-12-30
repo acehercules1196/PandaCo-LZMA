@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 LZMA=build/baseline/lzma
-[ -x "$LZMA" ] || { echo "missing $LZMA - run scripts/build-baseline.sh" >&2; exit 1; }
+[ -x "$LZMA" ] || { echo "FAIL: missing $LZMA - run scripts/build-baseline.sh first" >&2; exit 1; }
+[ -f vendor/lzma-specification/examples/a.lzma ] || { echo "FAIL: missing vendor/lzma-specification/examples/ - run scripts/fetch-sdk.sh first (it fetches the SDK and the specification test vectors)" >&2; exit 1; }
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 # 1. byte-exact round-trip on generated data

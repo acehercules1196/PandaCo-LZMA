@@ -18,11 +18,18 @@ the baseline is the public-domain SDK, and new code is written for PandaCo.
 
 ## Building the CLI
 
+Prerequisites: CMake, a C11 compiler, and a **7z tool on PATH**
+(`7zz`/`7z` on Linux/macOS; 7-Zip on Windows) - the fetch script needs
+it to extract the SDK archive.
+
 ```sh
-scripts/fetch-sdk.sh          # download, verify and extract the LZMA SDK
+scripts/fetch-sdk.sh          # download, verify and extract the LZMA SDK + spec vectors
 cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cli       # produces build/cli/pandaco (pandaco.exe on Windows)
 ```
+
+On Windows, run `scripts\fetch-sdk.ps1` (or `scripts\fetch-sdk.bat`)
+instead of the shell script, then the same CMake commands.
 
 Works on Linux (gcc/clang) and Windows (MSVC or MinGW via CMake).
 The CLI compresses/decompresses the classic .lzma format
@@ -30,7 +37,7 @@ The CLI compresses/decompresses the classic .lzma format
 --json stats, strict flag checking, DOS theme and banner per DESIGN.
 
 ## Status
-v0.0.3-alpha — 30 Dec 2026
+v0.0.4-alpha (in development) — 30 Dec 2026
 - SDK 26.07 downloaded and checksum-verified (see `docs/BASELINE.md`)
 - SDK extracted under `vendor/` (git-ignored; re-fetch with `scripts/fetch-sdk.sh`)
 - Design, targets and benchmark protocol written before any optimisation claims
