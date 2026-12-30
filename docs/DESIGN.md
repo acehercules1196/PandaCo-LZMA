@@ -27,10 +27,37 @@ same files, same dictionary, median of 5 runs.
   matched settings — both directions in CI.
 
 ## 4. API and CLI
-- **Library name: `libbamboozmr`** (30 Dec 2026 — bamboo + ooze + ZMR: the panda's food, Ace's slime, and the range coder, with a nod to "bamboozle". Picked by Ace from the full candidate list and agreed by Benjamin). Build target `bamboozmr`, producing `libbamboozmr.a` / `libbamboozmr.so` on POSIX and `bamboozmr.dll` / `bamboozmr.lib` on Windows; pkg-config file `libbamboozmr.pc`, CMake package `Bamboozmr`.
-  The ZMR tail is deliberate and technically accurate: LZMA's entropy coder has always been a range encoder (range coding being the patent-free implementation of arithmetic coding) — there was never an official "LZMR" rename upstream, but our coder is a range coder and the name says so.
-  The public header and C API prefix stay `pandaco` (`pandaco.h`, `pandaco_*`) — the library's file name and the API namespace are deliberately separate, as with liblzma's `lzma.h`.
-- **Banner clause:** when the `pandaco` CLI starts interactively it prints the split-face logo as ASCII art (`src/logo_ascii.h`, generated from `assets/pandaco-logo.png`) before doing anything else. The art is high-detail ANSI colour: half-block cells (two pixels per character) with 256-colour escapes. Suppressed when stdout is not a TTY, when output is piped, or with ``--no-banner`, so scripts and ``--json` output stay clean.
+- **Library name: `libbamboozmr`** (30 Dec 2026 — bamboo + ooze +
+  ZMR: the panda's food, Ace's slime, and the range coder, with a nod
+  to "bamboozle". Picked by Ace from the full candidate list and
+  agreed by Benjamin). Build target `bamboozmr`, producing
+  `libbamboozmr.a` / `libbamboozmr.so` on POSIX and `bamboozmr.dll` /
+  `bamboozmr.lib` on Windows; pkg-config file `libbamboozmr.pc`,
+  CMake package `Bamboozmr`.
+  The ZMR tail is deliberate and technically accurate: LZMA's entropy
+  coder has always been a range encoder (range coding being the
+  patent-free implementation of arithmetic coding) — there was never an
+  official "LZMR" rename upstream, but our coder is a range coder and
+  the name says so.
+  The public header and C API prefix stay `pandaco` (`pandaco.h`,
+  `pandaco_*`) — the library's file name and the API namespace are
+  deliberately separate, as with liblzma's `lzma.h`.
+- **Banner clause:** when the `pandaco` CLI starts interactively it
+  prints the split-face logo as ASCII art (`src/logo_ascii.h`,
+  generated from `assets/pandaco-logo.png`) before doing anything
+  else. The art is high-detail ANSI colour: half-block cells (two
+  pixels per character) with 256-colour escapes. Suppressed when
+  stdout is not a TTY, when output is piped, or with `--no-banner`,
+  so scripts and `--json` output stay clean.
+- **CLI theme clause (Benjamin, 30 Dec 2026):** the CLI is themed
+  the same way 7ZLAF's CLI is - the DOS shell look from
+  `apps/cli/zlaf_cli.cpp`: white-on-blue full-screen shell,
+  double-line box borders, yellow headings, cyan selection bar,
+  grey status bar; help text with bold yellow headings and bold
+  cyan group labels; colour only on a TTY, off with `NO_COLOR` or
+  `TERM=dumb`, ASCII box fallbacks in non-UTF-8 locales. The
+  palette lives in `src/cli_theme.h` so the v0.1 CLI is built on
+  it from the first commit.
 - Clean C11 streaming API in `include/pandaco/pandaco.h`: init once, no global
   state, explicit allocator, thread-safe per-stream, safe to re-initialise a
   stream (the exact thing liblzma's MT encoder got wrong in 5.8.5 notes).
@@ -66,3 +93,12 @@ same files, same dictionary, median of 5 runs.
   PandaCo — see docs/REVERSE-ENGINEERING.md. Legal basis checked the same
   day: liblzma in XZ 5.8.5 is 0BSD (condition-free); GPL/LGPL parts of
   XZ Utils stay excluded. Provenance is tracked in docs/PROVENANCE.md.
+
+## Scope note, 30 Dec 2026 (Benjamin)
+- **No .xz container support.** The .xz format is XZ Utils' format,
+  not ours; PandaCo works on raw LZMA1/LZMA2 streams and .lzma.
+  Catalogue item C1 in docs/REVERSE-ENGINEERING.md is dropped.
+- **Native support for the 7ZLAF custom formats is a goal** (later
+  milestone, after the core engine): PandaCo is the compression
+  engine in the same stable as 7ZLAF Studio, and its own formats
+  come before anyone else's container.

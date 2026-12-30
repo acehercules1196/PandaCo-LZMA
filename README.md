@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/pandaco-logo.png?v=3" width="220" alt="PandaCo LZMA logo">
+  <img src="assets/pandaco-logo.png" width="220" alt="PandaCo LZMA logo">
 </p>
 
 # PandaCo LZMA
@@ -8,13 +8,16 @@ A ground-up LZMA / LZMA2 compressor and library, based on the **public-domain
 LZMA SDK 26.07** from 7-Zip (Igor Pavlov), engineered to beat **XZ Utils /
 liblzma** on ratio, speed, threading, safety and API ergonomics.
 
-The library itself is **libbamboozmr** — bamboo + ooze + ZMR: the panda's food, Ace's slime, and the range coder at the algorithm's heart (with a nod to "bamboozle"). The name was Ace's pick from the project's naming session, agreed by Benjamin.
+The library itself is **libbamboozmr** — bamboo + ooze + ZMR: the
+panda's food, Ace's slime, and the range coder at the algorithm's
+heart (with a nod to "bamboozle"). The name was Ace's pick from the
+project's naming session, agreed by Benjamin.
 
 Separate project from 7ZLAF Studio Portable. No XZ Utils code is copied:
 the baseline is the public-domain SDK, and new code is written for PandaCo.
 
 ## Status
-v0.0.1 scaffold — 30 Dec 2026
+v0.0.2-alpha — 30 Dec 2026
 - SDK 26.07 downloaded and checksum-verified (see `docs/BASELINE.md`)
 - SDK extracted under `vendor/` (git-ignored; re-fetch with `scripts/fetch-sdk.sh`)
 - Design, targets and benchmark protocol written before any optimisation claims

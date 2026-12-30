@@ -64,6 +64,9 @@ Direction set by Benjamin, 30 Dec 2026. This supersedes the original
 ## Catalogue C — format and filters liblzma has that the SDK util lacks
 
 - C1 .xz container: block headers, index, stream padding, concatenated
+  **DROPPED 30 Dec 2026 (Benjamin): .xz is XZ Utils' format, not ours;
+  PandaCo does raw LZMA1/LZMA2 and .lzma only. Native support for the
+  7ZLAF custom formats takes its place on the roadmap.**
   streams, check types (CRC32, CRC64, SHA-256). SDK has XzEnc/XzDec;
   liblzma's index/memusage behaviour is the reference.
 - C2 Filters beyond LZMA2: BCJ family (x86, ARM, ARM-Thumb, PowerPC,
