@@ -1,4 +1,4 @@
-/* PandaCo LZMA — public C11 streaming API (DRAFT v0.1, 30 Dec 2026)
+/* PandaCo LZMA — public C11 streaming API (DRAFT v0.1 rev.2, 30 Dec 2026 — revised after AceBot's review)
  *
  * Copyright (c) 2026 Benjamin Nicholas Miller (PandaCo). MIT licence.
  * Compression core based on the public-domain LZMA SDK (Igor Pavlov);
@@ -39,7 +39,11 @@ typedef enum {
 
 typedef enum {
     PANDACO_ACTION_RUN = 0,      /* consume/produce as much as possible */
-    PANDACO_ACTION_FINISH = 1    /* flush and close the stream */
+    PANDACO_ACTION_SYNC_FLUSH = 1, /* finish the current LZMA2 chunk so a
+                                      decoder can output everything so far */
+    PANDACO_ACTION_FULL_FLUSH = 2, /* like SYNC_FLUSH plus dictionary reset
+                                      point (LZMA2 chunk with dict reset) */
+    PANDACO_ACTION_FINISH = 3    /* flush and close the stream */
 } pandaco_action;
 
 typedef void *(*pandaco_alloc_fn)(void *opaque, size_t size);
@@ -51,10 +55,17 @@ typedef struct {
     void *opaque;
 } pandaco_allocator; /* NULL in options = default malloc/free */
 
+typedef enum {
+    PANDACO_FORMAT_LZMA1 = 0,   /* raw .lzma (LZMA1) */
+    PANDACO_FORMAT_LZMA2 = 1,   /* raw LZMA2 */
+    PANDACO_FORMAT_XZ = 2       /* .xz container */
+} pandaco_format;
+
 /* Presets mirror the CLI: 0 = fastest, 6 = default, 9 = max (suffix 'e'
  * in the CLI sets extreme=1). Fields may be overridden individually after
  * pandaco_options_preset(). */
 typedef struct {
+    uint32_t struct_size;   /* sizeof(pandaco_options); versioning for ABI */
     uint32_t preset;        /* 0..9 */
     int extreme;            /* 0/1 */
     uint64_t dict_size;     /* 0 = preset default; full SDK range accepted,
@@ -62,18 +73,15 @@ typedef struct {
     uint32_t lc, lp, pb;    /* UINT32_MAX = preset default; full SDK range,
                                lc+lp may exceed liblzma's limit of 4 */
     uint32_t threads;       /* 0 = auto, 1 = single-threaded */
-    int format;             /* pandaco_format */
+    pandaco_format format;
 } pandaco_options;
-
-typedef enum {
-    PANDACO_FORMAT_LZMA1 = 0,   /* raw .lzma (LZMA1) */
-    PANDACO_FORMAT_LZMA2 = 1,   /* raw LZMA2 */
-    PANDACO_FORMAT_XZ = 2       /* .xz container */
-} pandaco_format;
 
 typedef struct pandaco_stream_s pandaco_stream; /* opaque */
 
-void pandaco_options_preset(pandaco_options *opt, uint32_t preset);
+/* Fills *opt with a preset. Returns PANDACO_ERROR_ARG for a NULL opt or a
+ * preset above 9, PANDACO_OK otherwise. (Changed from void in draft 2 —
+ * AceBot review: a void function has no error path.) */
+pandaco_status pandaco_options_preset(pandaco_options *opt, uint32_t preset);
 
 /* Encoder */
 pandaco_status pandaco_encoder_create(pandaco_stream **out,
@@ -84,8 +92,25 @@ pandaco_status pandaco_encode(pandaco_stream *s,
                               uint8_t **out, size_t *out_size,
                               pandaco_action action);
 
+/* Decoder options: the policy surface where compatibility bugs hide
+ * (AceBot catalogue review). */
+typedef struct {
+    uint32_t struct_size;   /* sizeof(pandaco_decoder_options) */
+    pandaco_format format;  /* LZMA1/LZMA2/XZ, or auto-detect in the wrapper */
+    uint64_t memlimit;      /* 0 = no limit; caps header-declared dict size
+                               too, as a DoS guard */
+    uint32_t flags;         /* PANDACO_DECODE_* bitmask */
+} pandaco_decoder_options;
+
+#define PANDACO_DECODE_CONCATENATED  0x01 /* decode concatenated streams */
+#define PANDACO_DECODE_IGNORE_CHECK  0x02 /* don't verify .xz check field */
+#define PANDACO_DECODE_TELL_ANY_CHECK 0x04 /* report check type to caller */
+#define PANDACO_DECODE_STRICT        0x08 /* trailing garbage/padding is an
+                                             error, not silently ignored */
+
 /* Decoder: accepts the full SDK lc/lp/pb/dict range. */
 pandaco_status pandaco_decoder_create(pandaco_stream **out,
+                                      const pandaco_decoder_options *opt,
                                       const pandaco_allocator *alloc);
 pandaco_status pandaco_decode(pandaco_stream *s,
                               const uint8_t **in, size_t *in_size,
@@ -93,11 +118,30 @@ pandaco_status pandaco_decode(pandaco_stream *s,
                               pandaco_action action);
 
 /* Re-initialise an existing stream for a new job (T3: safe 1,000x+,
- * including after PANDACO_ERROR_FORMAT). */
+ * including after PANDACO_ERROR_FORMAT). Direction (encode/decode) is
+ * preserved. pandaco_stream_reset() keeps the creation options;
+ * pandaco_stream_reset_with_options() replaces them — encoder streams
+ * take pandaco_options, decoder streams pandaco_decoder_options
+ * (AceBot review point 1: T3 includes changing options between jobs).
+ * If a reset returns an error, the stream is dead: destroy it, do not
+ * retry the reset and do not use the stream. */
 pandaco_status pandaco_stream_reset(pandaco_stream *s);
+pandaco_status pandaco_stream_reset_with_options(pandaco_stream *s,
+                                                  const void *options);
+/* Create functions set *out = NULL on failure before returning an error.
+ * pandaco_stream_destroy(NULL) is a no-op. Destroying the same stream
+ * twice is a caller bug and is NOT safe. */
 void pandaco_stream_destroy(pandaco_stream *s);
 
-/* Totals for --json stats and tests. Valid after STREAM_END. */
+/* Buffer contract for pandaco_encode/pandaco_decode: *in and *out are
+ * advanced and *in_size / *out_size reduced by the amounts consumed /
+ * produced. Zero-size input is legal with SYNC_FLUSH/FINISH. With
+ * FINISH, keep calling until PANDACO_STREAM_END; PANDACO_OK means
+ * "not finished yet". At least one byte of progress is guaranteed per
+ * call unless both buffers are empty/full respectively.
+ *
+ * Totals for --json stats and tests. Valid at any point, not only after
+ * STREAM_END, so callers can report progress during long jobs. */
 typedef struct {
     uint64_t bytes_in;
     uint64_t bytes_out;

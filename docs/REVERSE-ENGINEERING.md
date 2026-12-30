@@ -70,6 +70,32 @@ Direction set by Benjamin, 30 Dec 2026. This supersedes the original
   SPARC, IA64, ARM64), Delta. Port in that priority order; x86 first.
 - C3 lzip (.lz) decoding — low priority, only if a user appears.
 
+## Catalogue D — gaps added from AceBot's review, 30 Dec 2026
+
+Ace (Corey Hamilton) accepted all three collaboration asks; AceBot's
+review of this catalogue and of pandaco.h found the following, now added:
+
+- D1 Preset dictionaries for LZMA1/LZMA2 encode/decode as a feature to
+  mirror, including dictionary reset semantics in LZMA2 chunks (relates
+  to A9's preset-dict uninitialised-read fix).
+- D2 Decoder policy surface: concatenated streams, tell-any-check,
+  ignore-check, strict trailing-garbage/padding handling, and memlimit
+  behaviour on header-declared dictionary size (DoS cap). Now reflected
+  in pandaco_decoder_options in the API draft rev.2.
+- D3 Check acceleration: CRC32/CRC64 hardware paths (PCLMULQDQ / ARM
+  CRC + PMULL) — material to decoder speed, belongs in Catalogue B.
+- D4 Encoder speed beyond prefetch/presets, as separate measurable
+  items: optimal parsing for extreme mode, literal/match price tuning,
+  MT block-size vs ratio-loss trade-offs.
+- D5 Filter-chain and block-header encode/decode APIs as their own
+  compatibility surface (extends C1/C2).
+
+pandaco.h was revised to rev.2 in response to the same review: flush
+actions (RUN/SYNC_FLUSH/FULL_FLUSH/FINISH), reset_with_options, decoder
+options struct, options_preset returning a status, create-failure and
+destroy hygiene, buffer contract, in-progress stats, struct_size
+versioning, format as a real enum type.
+
 ## Priority for v0.1 / v0.2
 
 v0.1: A1 audit + T1, A4, A7/A8 API hygiene, B1 prefetch measurement,
