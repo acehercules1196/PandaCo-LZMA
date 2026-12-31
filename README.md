@@ -43,7 +43,7 @@ The CLI compresses/decompresses the classic .lzma format
 --json stats, strict flag checking, DOS theme and banner per DESIGN.
 
 ## Status
-v0.0.4-alpha (in development) — 30 Dec 2026
+v0.0.5-alpha (in development) — 31 Dec 2026
 - SDK 26.07 downloaded and checksum-verified (see `docs/BASELINE.md`)
 - SDK extracted under `vendor/` (git-ignored; re-fetch with `scripts/fetch-sdk.sh`)
 - Design, targets and benchmark protocol written before any optimisation claims

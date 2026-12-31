@@ -39,7 +39,7 @@
 #include "cli_theme.h"
 #include "logo_ascii.h"
 
-#define PANDACO_VERSION "0.0.4-alpha"
+#define PANDACO_VERSION "0.0.5-alpha"
 
 static const ISzAlloc *const g_alloc_ptr = &g_Alloc;
 #define g_alloc (*g_alloc_ptr)
