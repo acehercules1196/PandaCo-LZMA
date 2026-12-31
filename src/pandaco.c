@@ -270,6 +270,109 @@ void pc_restore_cp(void)
 }
 #endif
 
+typedef struct {
+    char **items;
+    size_t len;
+    size_t cap;
+} FileList;
+
+static void filelist_free(FileList *list)
+{
+    for (size_t i = 0; i < list->len; i++)
+        free(list->items[i]);
+    free(list->items);
+    list->items = NULL;
+    list->len = 0;
+    list->cap = 0;
+}
+
+static int filelist_push_owned(FileList *list, char *path)
+{
+    if (list->len == list->cap) {
+        size_t new_cap = list->cap ? list->cap * 2 : 16;
+        if (new_cap < list->cap || new_cap > (size_t)-1 / sizeof(char *))
+            return -1;
+        char **tmp = (char **)realloc(list->items, new_cap * sizeof(char *));
+        if (!tmp) return -1;
+        list->items = tmp;
+        list->cap = new_cap;
+    }
+    list->items[list->len++] = path;
+    return 0;
+}
+
+static int filelist_push_copy(FileList *list, const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *copy = (char *)malloc(n);
+    if (!copy) return -1;
+    memcpy(copy, s, n);
+    if (filelist_push_owned(list, copy) != 0) {
+        free(copy);
+        return -1;
+    }
+    return 0;
+}
+
+#ifdef _WIN32
+static int cmp_strptr(const void *a, const void *b)
+{
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return strcmp(sa, sb);
+}
+
+static int filelist_add_arg(FileList *list, const char *arg)
+{
+    if (!strchr(arg, '*') && !strchr(arg, '?'))
+        return filelist_push_copy(list, arg);
+
+    WIN32_FIND_DATAA ffd;
+    HANDLE h = FindFirstFileA(arg, &ffd);
+    if (h == INVALID_HANDLE_VALUE)
+        return filelist_push_copy(list, arg);
+
+    size_t prefix_len = 0;
+    for (size_t i = 0; arg[i] != '\0'; i++) {
+        if (arg[i] == '\\' || arg[i] == '/' || arg[i] == ':')
+            prefix_len = i + 1;
+    }
+
+    const size_t start = list->len;
+    int oom = 0;
+    do {
+        if (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        size_t name_len = strlen(ffd.cFileName);
+        char *path = (char *)malloc(prefix_len + name_len + 1);
+        if (!path) { oom = 1; break; }
+        if (prefix_len)
+            memcpy(path, arg, prefix_len);
+        memcpy(path + prefix_len, ffd.cFileName, name_len + 1);
+        if (filelist_push_owned(list, path) != 0) {
+            free(path);
+            oom = 1;
+            break;
+        }
+    } while (FindNextFileA(h, &ffd));
+    FindClose(h);
+
+    if (oom) return -1;
+
+    if (list->len == start)
+        return filelist_push_copy(list, arg);
+
+    if (list->len - start > 1)
+        qsort(list->items + start, list->len - start, sizeof(char *), cmp_strptr);
+    return 0;
+}
+#else
+static int filelist_add_arg(FileList *list, const char *arg)
+{
+    return filelist_push_copy(list, arg);
+}
+#endif
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -294,15 +397,13 @@ int main(int argc, char **argv)
     pandaco_theme theme = pandaco_theme_detect();
     int mode = 'z';           /* z, d or t */
     int level = 6, to_stdout = 0, json = 0, no_banner = 0, verbose = 0, force = 0;
-    const char *files[256]; int nfiles = 0;
     int end_opts = 0;
 
+    /* Pass 1: parse options only (allocation-free for early exits) */
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (end_opts || a[0] != '-' || a[1] == '\0') {
-            if (nfiles < 256) files[nfiles++] = a;
+        if (end_opts || a[0] != '-' || a[1] == '\0')
             continue;
-        }
         if (strcmp(a, "--") == 0) { end_opts = 1; continue; }
         if (a[1] == '-') {
             const char *name = a + 2;
@@ -356,14 +457,36 @@ int main(int argc, char **argv)
         print_help(&theme);
         return 0;
     }
-    if (out_tty && !no_banner && nfiles > 0 && !to_stdout && mode != 't')
+    /* Pass 2: collect positional file arguments (expanding wildcards on Windows) */
+    FileList files = {0};
+    end_opts = 0;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (end_opts || a[0] != '-' || a[1] == '\0') {
+            if (filelist_add_arg(&files, a) != 0) {
+                fprintf(stderr, "pandaco: out of memory\n");
+                filelist_free(&files);
+                return 1;
+            }
+            continue;
+        }
+        if (strcmp(a, "--") == 0) { end_opts = 1; continue; }
+    }
+
+    if (out_tty && !no_banner && files.len > 0 && !to_stdout && mode != 't')
         pandaco_print_logo(stdout);
 
-    if (nfiles == 0) { files[nfiles++] = "-"; }
+    if (files.len == 0) {
+        if (filelist_push_copy(&files, "-") != 0) {
+            fprintf(stderr, "pandaco: out of memory\n");
+            filelist_free(&files);
+            return 1;
+        }
+    }
 
     int failures = 0;
-    for (int fi = 0; fi < nfiles; fi++) {
-        const char *name = files[fi];
+    for (size_t fi = 0; fi < files.len; fi++) {
+        const char *name = files.items[fi];
         const int use_stdin = strcmp(name, "-") == 0;
         FILE *in = stdin, *out = stdout;
         char out_name[1024]; out_name[0] = '\0';
@@ -436,5 +559,6 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s: ok\n", name);
         }
     }
+    filelist_free(&files);
     return failures ? 1 : 0;
 }

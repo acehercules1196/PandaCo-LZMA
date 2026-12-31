@@ -27,6 +27,9 @@ add_executable(pandaco
   ${SDK}/Threads.c
 )
 target_include_directories(pandaco PRIVATE ${SDK} src include)
+if(MSVC)
+  target_compile_definitions(pandaco PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 if(NOT WIN32)
   # strict C11 hides fileno() and friends in glibc without this
   target_compile_definitions(pandaco PRIVATE _POSIX_C_SOURCE=200809L)

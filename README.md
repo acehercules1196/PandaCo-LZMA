@@ -29,7 +29,13 @@ cmake --build build/cli       # produces build/cli/pandaco (pandaco.exe on Windo
 ```
 
 On Windows, run `scripts\fetch-sdk.ps1` (or `scripts\fetch-sdk.bat`)
-instead of the shell script, then the same CMake commands.
+instead of the shell script (it checks `7z.exe` on `PATH`, standard
+7-Zip install folders, and Windows `tar.exe`), then run the CMake
+commands from an **x64 Native Tools Command Prompt** (or after calling
+`vcvars64.bat` for MSVC). Single-config generators (`NMake Makefiles`,
+`Ninja`) produce `build\cli\pandaco.exe`; multi-config Visual Studio
+generators require `cmake --build build/cli --config Release` and
+produce `build\cli\Release\pandaco.exe`.
 
 Works on Linux (gcc/clang) and Windows (MSVC or MinGW via CMake).
 The CLI compresses/decompresses the classic .lzma format

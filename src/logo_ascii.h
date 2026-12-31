@@ -11,6 +11,7 @@
 #define PANDACO_LOGO_ASCII_H
 
 #include <stdio.h>
+#include <string.h>
 
 static const char PANDACO_LOGO_ASCII[] =
 "                           \033[38;5;243m\xE2\x96\x84\033[38;5;240m\xE2\x96\x84\033[38;5;59m\xE2\x96\x84\033[38;5;243m\xE2\x96\x84\033[38;5;245m\033[48;5;102m\xE2\x96\x84\033[38;5;247m\033[48;5;244m\xE2\x96\x84\033[48;5;243m\xE2\x96\x84\033[48;5;245m\xE2\x96\x84\033[38;5;246m\033[48;5;247m\xE2\x96\x84\033[38;5;244m\033[49m\xE2\x96\x84\033[38;5;243m\xE2\x96\x84\033[38;5;245m\xE2\x96\x84\033[0m                                                                                                               \033[0m\n"
@@ -92,7 +93,19 @@ static const char PANDACO_LOGO_ASCII[] =
 
 static inline void pandaco_print_logo(FILE *out)
 {
-    fputs(PANDACO_LOGO_ASCII, out);
+    /* Reset the SGR attributes before every newline: some terminals
+     * (Windows Terminal / conhost with background-colour-erase) fill
+     * the rest of the row with the last cell's background colour,
+     * which streaks the art sideways. */
+    const char *p = PANDACO_LOGO_ASCII;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        if (!nl) { fputs(p, out); break; }
+        fwrite(p, 1, (size_t)(nl - p), out);
+        fputs("\x1b[0m\n", out);
+        p = nl + 1;
+    }
+    fputs("\x1b[0m", out);
 }
 
 #endif /* PANDACO_LOGO_ASCII_H */
