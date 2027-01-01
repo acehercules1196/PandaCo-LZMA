@@ -1,0 +1,428 @@
+# PandaCo LZMR release packages with VirusTotal + supply-chain gates.
+# Implemented 2027-01-01 at Corey's approval, from PandaBot's draft +
+# AceBot inspection (PASS with first-run risks) + Benjamin's XZ-class
+# supply-chain checks: 1-5,8 gate publish; 6-7 report-only initially.
+#
+# Mirrors 7ZLAF Studio Portable's .github/workflows/release-packages.yml
+# (commit 8fbb38c): build jobs upload artifacts, a fail-closed VirusTotal
+# Malware Gate job scans EVERY release asset, and the publish job only runs
+# when the gate succeeded. Adapted for PandaCo's CMake CLI build.
+#
+# PREREQUISITE: add the repository secret VT_API_KEY (same name as 7ZLAF's)
+# under Settings > Secrets and variables > Actions before dispatching,
+# or the gate job fails closed.
+#
+# Deliberate deviations from the 7ZLAF original, flagged for review:
+#  1. SHA256SUMS.txt is generated in the gate job and is itself scanned,
+#     so the exact file set that gets published is the set that was scanned.
+#  2. No Android/MSI/Flatpak jobs — PandaCo ships a Windows zip and a
+#     Linux tar.gz of the `pandaco` CLI plus the libbamboozmr libraries.
+#  3. Plain pushes/PRs only build and test; the gate and publish jobs run
+#     on workflow_dispatch (with a release_tag), as in 7ZLAF's flow.
+
+name: Build Windows & Linux Release Packages
+
+on:
+  push:
+    branches:
+      - '**'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Git tag to create or update as a GitHub release (e.g. v0.0.5-alpha)'
+        required: true
+        type: string
+      draft_only:
+        description: 'Keep release as Draft instead of publishing live'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+
+jobs:
+  windows-package:
+    name: Build & Test Windows x64 Package
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.release_tag }}"
+          if ($tag) { $v = $tag -replace '^v', '' } else { $v = "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          echo "Version: $v"
+
+      - name: Fetch LZMA SDK (scripts/fetch-sdk.ps1)
+        shell: pwsh
+        run: ./scripts/fetch-sdk.ps1
+
+      - name: Configure and build (CMake, MSVC x64, Release)
+        shell: pwsh
+        run: |
+          cmake -S . -B build/cli -A x64
+          cmake --build build/cli --config Release
+
+      - name: Run test suite
+        shell: pwsh
+        run: |
+          $tests = "build/cli/Release/bzmr_tests.exe"
+          if (-not (Test-Path $tests)) { throw "Test binary not found: $tests" }
+          & $tests
+          if ($LASTEXITCODE -ne 0) { throw "bzmr_tests failed with exit code $LASTEXITCODE" }
+
+      - name: Performance tripwire (supply-chain check 8)
+        shell: pwsh
+        run: |
+          $bench = "build/cli/Release/bzmr_bench.exe"
+          if (-not (Test-Path $bench)) { throw "Bench binary not found: $bench" }
+          $out = & $bench tests/vectors/v_big.raw 6 0 5
+          if ($LASTEXITCODE -ne 0) { throw "bzmr_bench failed with exit code $LASTEXITCODE" }
+          Write-Host $out
+          python scripts/supply_chain_gate.py --skip-vendor --perf-output "$out"
+          if ($LASTEXITCODE -ne 0) { throw "Performance tripwire failed" }
+
+      - name: Package Windows zip
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $stage = "stage/PandaCo-LZMR-$v-windows-x64"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item build/cli/Release/pandaco.exe $stage
+          Get-ChildItem build/cli/Release -Filter *.dll | Copy-Item -Destination $stage
+          Copy-Item README.md, LICENSE $stage
+          $zip = "PandaCo-LZMR-$v-windows-x64.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Move-Item $zip dist/
+          Get-ChildItem dist
+
+      - name: Upload Windows package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-package
+          path: dist/PandaCo-LZMR-*-windows-x64.zip
+          if-no-files-found: error
+
+  linux-package:
+    name: Build & Test Linux x86_64 Package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [ -n "$TAG" ]; then V="${TAG#v}"; else V="dev-$(echo "$GITHUB_SHA" | cut -c1-7)"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Version: $V"
+
+      - name: Install 7-Zip (needed by fetch-sdk.sh)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+
+      - name: Fetch LZMA SDK (scripts/fetch-sdk.sh)
+        run: ./scripts/fetch-sdk.sh
+
+      - name: Configure and build (CMake, Release)
+        run: |
+          cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/cli -j"$(nproc)"
+
+      - name: Run test suite
+        run: |
+          test -x build/cli/bzmr_tests
+          ./build/cli/bzmr_tests
+
+      - name: Symbol/linkage report (supply-chain check 7, report-only)
+        continue-on-error: true
+        run: |
+          python3 scripts/supply_chain_gate.py --symbol-report build/cli/pandaco build/cli/libbamboozmr_shared.so > symbol-report.txt || true
+          cat symbol-report.txt
+      - name: Upload symbol report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbol-report
+          path: symbol-report.txt
+          if-no-files-found: warn
+
+      - name: Package Linux tar.gz
+        run: |
+          V="${{ steps.version.outputs.version }}"
+          STAGE="stage/PandaCo-LZMR-$V-linux-x86_64"
+          mkdir -p "$STAGE" dist
+          cp build/cli/pandaco "$STAGE/"
+          find build/cli -maxdepth 1 -name 'libbamboozmr*.so*' -exec cp -a {} "$STAGE/" \;
+          cp README.md LICENSE "$STAGE/"
+          tar -czf "dist/PandaCo-LZMR-$V-linux-x86_64.tar.gz" -C stage "PandaCo-LZMR-$V-linux-x86_64"
+          ls -l dist
+
+      - name: Upload Linux package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64-package
+          path: dist/PandaCo-LZMR-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  supply-chain:
+    name: Supply-Chain Gate (XZ-class checks 1-4)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install 7-Zip (needed by fetch-sdk.sh)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+      - name: Fetch LZMA SDK (pinned, SHA-256 verified)
+        run: ./scripts/fetch-sdk.sh
+      - name: Supply-chain gate (vendor manifest, binary provenance, build-script scan)
+        run: python3 scripts/supply_chain_gate.py
+
+  network-isolated-build:
+    name: Network-Isolated Build (supply-chain check 5)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install 7-Zip (needed by fetch-sdk.sh)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+      - name: Fetch LZMA SDK (last network step)
+        run: ./scripts/fetch-sdk.sh
+      - name: Build + test with network egress blocked
+        run: |
+          sudo unshare --net -- sh -c '
+            set -eu
+            ip link set lo up || true
+            cmake -S . -B build/isolated -DCMAKE_BUILD_TYPE=Release
+            cmake --build build/isolated -j"$(nproc)"
+            ./build/isolated/bzmr_tests
+          '
+
+  reproducible-build-report:
+    name: Reproducible-Build Compare (supply-chain check 6, report-only)
+    needs: [linux-package]
+    if: ${{ !cancelled() && needs.linux-package.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install 7-Zip (needed by fetch-sdk.sh)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+      - name: Fetch LZMA SDK
+        run: ./scripts/fetch-sdk.sh
+      - name: Second Linux build and hash compare (report-only)
+        run: |
+          cmake -S . -B build/repro -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/repro -j"$(nproc)"
+          python3 scripts/supply_chain_gate.py --hash-tree build/repro > repro-hashes.txt
+          cat repro-hashes.txt
+      - name: Upload reproducible-build hashes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: reproducible-build-hashes
+          path: repro-hashes.txt
+          if-no-files-found: warn
+
+  virustotal-scan:
+    name: VirusTotal Malware Gate (All Release Assets)
+    needs: [windows-package, linux-package]
+    if: >-
+      ${{ !cancelled()
+        && github.event_name == 'workflow_dispatch'
+        && needs.windows-package.result == 'success'
+        && needs.linux-package.result == 'success'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download built Windows package
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-package
+          path: release-dist
+
+      - name: Download built Linux package
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-x86_64-package
+          path: release-dist
+
+      - name: Generate SHA256SUMS.txt for the exact publish set
+        run: |
+          cd release-dist
+          sha256sum PandaCo-LZMR-*-windows-x64.zip PandaCo-LZMR-*-linux-x86_64.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Scan all release assets with VirusTotal API v3
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: python3 scripts/virustotal_gate.py --dist-dir release-dist --summary-out release-dist/virustotal-summary.md
+
+      - name: Upload VirusTotal summary report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: virustotal-summary
+          path: release-dist/virustotal-summary.md
+          if-no-files-found: warn
+
+  virustotal-fork-notice:
+    name: VirusTotal Gate Notice (External Fork PR)
+    if: >-
+      ${{ !cancelled()
+        && github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Write external fork PR notice to step summary
+        run: |
+          {
+            echo "### VirusTotal Malware Gate"
+            echo ""
+            echo "VirusTotal scanning was skipped for this external fork pull request because GitHub Actions withholds \`secrets.VT_API_KEY\` from fork pull request workflows."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-release:
+    name: Publish GitHub Release (Windows & Linux Packages)
+    needs: [windows-package, linux-package, virustotal-scan, supply-chain, network-isolated-build]
+    if: >-
+      ${{ !cancelled()
+        && github.event_name == 'workflow_dispatch'
+        && needs.virustotal-scan.result == 'success'
+        && needs.supply-chain.result == 'success'
+        && needs.network-isolated-build.result == 'success'
+        && inputs.release_tag != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built Windows package
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-package
+          path: release-dist
+
+      - name: Download built Linux package
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-x86_64-package
+          path: release-dist
+
+      - name: Download VirusTotal scan summary
+        if: ${{ needs.virustotal-scan.result == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: virustotal-summary
+          path: release-dist
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          DRAFT_ONLY: ${{ inputs.draft_only }}
+        run: |
+          set -euo pipefail
+          TAG="$INPUT_TAG"
+          test -n "$TAG"
+
+          cd release-dist
+          WIN_FILE="$(compgen -G 'PandaCo-LZMR-*-windows-x64.zip' | head -n 1 || true)"
+          LINUX_FILE="$(compgen -G 'PandaCo-LZMR-*-linux-x86_64.tar.gz' | head -n 1 || true)"
+          test -n "$WIN_FILE"
+          test -n "$LINUX_FILE"
+
+          sha256sum "$WIN_FILE" "$LINUX_FILE" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ASSETS=("$WIN_FILE" "$LINUX_FILE" "SHA256SUMS.txt")
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## PandaCo LZMR \`$TAG\`"
+            echo ""
+            echo "| Asset | Platform | SHA-256 |"
+            echo "| --- | --- | --- |"
+            echo "| \`$WIN_FILE\` | Windows x64 (pandaco CLI + libbamboozmr DLL) | \`$(sha256sum "$WIN_FILE" | awk '{print $1}')\` |"
+            echo "| \`$LINUX_FILE\` | Linux x86_64 (pandaco CLI + libbamboozmr shared library) | \`$(sha256sum "$LINUX_FILE" | awk '{print $1}')\` |"
+            echo ""
+          } > "$NOTES_FILE"
+          if [[ -f virustotal-summary.md ]]; then
+            echo "---" >> "$NOTES_FILE"
+            echo "" >> "$NOTES_FILE"
+            cat virustotal-summary.md >> "$NOTES_FILE"
+          fi
+
+          DRAFT_FLAG=""
+          if [[ "$DRAFT_ONLY" == "true" ]]; then DRAFT_FLAG="--draft"; fi
+          PRERELEASE_FLAG=""
+          case "$TAG" in *-alpha*|*-beta*|*-rc*) PRERELEASE_FLAG="--prerelease" ;; esac
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --title "PandaCo LZMR $TAG" --notes-file "$NOTES_FILE" $DRAFT_FLAG $PRERELEASE_FLAG
+          else
+            gh release create "$TAG" "${ASSETS[@]}" --title "PandaCo LZMR $TAG" --notes-file "$NOTES_FILE" $DRAFT_FLAG $PRERELEASE_FLAG
+          fi
