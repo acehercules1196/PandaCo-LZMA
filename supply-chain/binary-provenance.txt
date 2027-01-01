@@ -1,0 +1,20 @@
+# PandaCo-LZMR binary provenance v1
+# Format: <path>\t<sha256>\t<origin>\t<regeneration>
+# Every binary/non-text file in the repo must be listed here (check 3).
+# A changed blob without a provenance update in the same commit fails CI.
+assets/pandaco-logo.png	6f5ed5b210fa2db377a4715f20263083d01d3cae487da637540797d233196ae9	project logo artwork	original artwork; replace only with reviewed source asset
+tests/vectors/v_bcj.raw	2d4f74986aaf726356a8479d900ab68d8dbb902868fccc540c42b1f6049631a9	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_bcj.xz	f3cd21e95587ddbcde6ab27836ba39b2fbfa36d3244339234bbae31d13c8c8ac	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_big.raw	7722e73c6b652f4bbc4517c211e857db987f39c71652861a3f7259ecccd27a18	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_big.xz	107319d776d49fdd7f6ce9a04b594ce99138d56326b0697c816ecc5e0306edd3	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_delta.raw	2d4f74986aaf726356a8479d900ab68d8dbb902868fccc540c42b1f6049631a9	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_delta.xz	586f913bacd131f316cb905261ab6c2eb68eb0ae5da9674fbc3d656a0dd35c86	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_empty.raw	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_empty.xz	0040f94d11d0039505328a90b2ff48968db873e9e7967307631bf40ef5679275	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_hugedict.raw	2d4f74986aaf726356a8479d900ab68d8dbb902868fccc540c42b1f6049631a9	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_hugedict.xz	7b571fe0853f8bea2fb4bce3a65674ade66df9e655841e8856d997db041a16e0	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_plain.raw	2d4f74986aaf726356a8479d900ab68d8dbb902868fccc540c42b1f6049631a9	test vector generated in-repo	python tests/gen_vectors.py
+tests/vectors/v_plain.xz	9d1414884fb53fe53abf3d9057beee3f31bcaab559472ed3eb28594b0e384daa	test vector generated in-repo	python tests/gen_vectors.py
+docs/handoffs/evidence/lane-2-ps51-conhost.png	54615a03adfc79a26640c8dbc044b6e7842598d40b82fff151b9f7ab065905da	handover evidence screenshot (PowerShell 5.1 conhost)	recapture from the documented handover session; replace only with reviewed evidence
+docs/handoffs/evidence/lane-2-windows-terminal-cmd.png	d23a9506d2bfff436ea7824185c73749bae0ef0b9f2880825462b918ba333ab6	handover evidence screenshot (Windows Terminal cmd)	recapture from the documented handover session; replace only with reviewed evidence
+docs/handoffs/evidence/lane-2-windows-terminal-ps51.png	94023e0f29d2ed511bd4f0095c6136d3673929d513bb6c2f572539c405df328e	handover evidence screenshot (Windows Terminal PowerShell 5.1)	recapture from the documented handover session; replace only with reviewed evidence

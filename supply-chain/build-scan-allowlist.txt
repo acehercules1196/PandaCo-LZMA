@@ -1,0 +1,5 @@
+# Build-script anomaly allowlist v1
+# Format: <path>\t<pattern-name>\t<reason>
+# Every entry needs a reason; unreasoned entries fail the gate.
+scripts/fetch-sdk.sh	network-fetch	pinned LZMA SDK + specification archives, SHA-256 verified before extraction; the only network fetch in the build, run before the network-isolated build job
+scripts/fetch-sdk.ps1	network-fetch	Windows counterpart of fetch-sdk.sh; pinned archives, SHA-256 verified before extraction
