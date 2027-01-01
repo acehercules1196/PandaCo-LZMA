@@ -4,3 +4,16 @@ build/
 bench/corpora/*.tar
 bench/corpora/*.txt
 bench/corpora-small/
+
+# Build scratch / ad-hoc outputs outside build/
+tmp/
+*.obj
+*.exe
+*.dll
+*.exp
+*.lib
+build_cfg.log
+tests/smoke_build.log
+
+# Generated benchmark corpora (recreate with bench/make_corpora.py)
+bench/corpora/*.bin
