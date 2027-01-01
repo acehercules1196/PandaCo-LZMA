@@ -1,0 +1,205 @@
+{
+  "date": "2026-12-31",
+  "runs": 5,
+  "machine": "Windows (this box)",
+  "liblzma": "CPython 3.15.2 _lzma (static liblzma)",
+  "pandaco": "bzmr_bench.exe (bamboozmr.lib, QPC)",
+  "bars": {
+    "size_pct": 1.0,
+    "decode_ratio": 1.25
+  },
+  "rows": [
+    {
+      "file": "audio_sine_8m.bin",
+      "delta": 4,
+      "preset": 6,
+      "note": "DAW audio payload; delta-4 both sides",
+      "in_bytes": 8388608,
+      "sha256": "301336694b4f6ba2c0bddcd675b4fc124bed25feb87726d15f5f2b2ef948e08e",
+      "xz": {
+        "out": 3853160,
+        "enc_s": 1.615425599997252,
+        "dec_s": 0.21577919999981532,
+        "enc_mbps": 5.192816060370883,
+        "dec_mbps": 38.87588794474713
+      },
+      "bzmr": {
+        "out": 3869500,
+        "ratio": 0.46128,
+        "enc_s": 1.3595728,
+        "dec_s": 0.1874964,
+        "enc_mbps": 6.170032233654571,
+        "dec_mbps": 44.740101676618856,
+        "enc_peak": 102296683,
+        "dec_peak": 8417152,
+        "dict": 8388608
+      },
+      "size_delta_pct": 0.424,
+      "dec_ratio": 0.869,
+      "enc_ratio": 0.842,
+      "bar": "primary",
+      "verdict": "PASS",
+      "size_bar": true,
+      "decode_bar": true
+    },
+    {
+      "file": "audio_noisy_8m.bin",
+      "delta": 4,
+      "preset": 6,
+      "note": "noisy audio; delta-4 both sides",
+      "in_bytes": 8388608,
+      "sha256": "01209c1314302eae2e53d9d77fb145835a231abb52e204ef2f7b472df2587396",
+      "xz": {
+        "out": 6589464,
+        "enc_s": 1.3272952000006626,
+        "dec_s": 0.20664380000016536,
+        "enc_mbps": 6.3200771011571595,
+        "dec_mbps": 40.59453029799727
+      },
+      "bzmr": {
+        "out": 6583483,
+        "ratio": 0.784812,
+        "enc_s": 1.0875498,
+        "dec_s": 0.1874468,
+        "enc_mbps": 7.713309312364363,
+        "dec_mbps": 44.75194028385654,
+        "enc_peak": 102296683,
+        "dec_peak": 8417152,
+        "dict": 8388608
+      },
+      "size_delta_pct": -0.091,
+      "dec_ratio": 0.907,
+      "enc_ratio": 0.819,
+      "bar": "primary",
+      "verdict": "PASS",
+      "size_bar": true,
+      "decode_bar": true
+    },
+    {
+      "file": "code_8m.txt",
+      "delta": 0,
+      "preset": 6,
+      "note": "repo source; no filter",
+      "in_bytes": 8388608,
+      "sha256": "4b8a8d2b05d94b81f099674723d64a527a272c79851c904440bebabea435bb7e",
+      "xz": {
+        "out": 94732,
+        "enc_s": 0.13605500000267057,
+        "dec_s": 0.019655399999464862,
+        "enc_mbps": 61.65600676076104,
+        "dec_mbps": 426.7838863736372
+      },
+      "bzmr": {
+        "out": 94636,
+        "ratio": 0.011281,
+        "enc_s": 0.2490843,
+        "dec_s": 0.0176314,
+        "enc_mbps": 33.677786998217066,
+        "dec_mbps": 475.77662579262,
+        "enc_peak": 93908075,
+        "dec_peak": 8417152,
+        "dict": 8388608
+      },
+      "size_delta_pct": -0.101,
+      "dec_ratio": 0.897,
+      "enc_ratio": 1.831,
+      "bar": "primary",
+      "verdict": "PASS",
+      "size_bar": true,
+      "decode_bar": true
+    },
+    {
+      "file": "mixed_8m.bin",
+      "delta": 0,
+      "preset": 6,
+      "note": "structured records; no filter",
+      "in_bytes": 8388608,
+      "sha256": "0656ae7d9b2ec9e8215c3a1012e9aea31d0cbf04f6c746913771447923c397de",
+      "xz": {
+        "out": 3964996,
+        "enc_s": 0.5381248999983654,
+        "dec_s": 0.13663269999960903,
+        "enc_mbps": 15.588589191887385,
+        "dec_mbps": 61.39531751933471
+      },
+      "bzmr": {
+        "out": 3965330,
+        "ratio": 0.472704,
+        "enc_s": 0.5195089,
+        "dec_s": 0.1321122,
+        "enc_mbps": 16.147188238738543,
+        "dec_mbps": 63.496088930469696,
+        "enc_peak": 93908075,
+        "dec_peak": 8417152,
+        "dict": 8388608
+      },
+      "size_delta_pct": 0.008,
+      "dec_ratio": 0.967,
+      "enc_ratio": 0.965,
+      "bar": "primary",
+      "verdict": "PASS",
+      "size_bar": true,
+      "decode_bar": true
+    },
+    {
+      "file": "audio_sine_8m.bin",
+      "delta": 4,
+      "preset": 1,
+      "note": "fast-preset reference (dicts differ)",
+      "in_bytes": 8388608,
+      "sha256": "301336694b4f6ba2c0bddcd675b4fc124bed25feb87726d15f5f2b2ef948e08e",
+      "xz": {
+        "out": 5790572,
+        "enc_s": 0.6230362000023888,
+        "dec_s": 0.19215479999911622,
+        "enc_mbps": 13.464078010182774,
+        "dec_mbps": 43.65546944462788
+      },
+      "bzmr": {
+        "out": 5389944,
+        "ratio": 0.642531,
+        "enc_s": 0.5175427,
+        "dec_s": 0.1637784,
+        "enc_mbps": 16.20853313166237,
+        "dec_mbps": 51.219257240271,
+        "enc_peak": 68742251,
+        "dec_peak": 8417152,
+        "dict": 8388608
+      },
+      "size_delta_pct": -6.919,
+      "dec_ratio": 0.852,
+      "enc_ratio": 0.831,
+      "bar": "reference"
+    },
+    {
+      "file": "code_8m.txt",
+      "delta": 0,
+      "preset": 1,
+      "note": "fast-preset reference (dicts differ)",
+      "in_bytes": 8388608,
+      "sha256": "4b8a8d2b05d94b81f099674723d64a527a272c79851c904440bebabea435bb7e",
+      "xz": {
+        "out": 105952,
+        "enc_s": 0.03879569999844534,
+        "dec_s": 0.018460999999661,
+        "enc_mbps": 216.22520022415256,
+        "dec_mbps": 454.3961865637853
+      },
+      "bzmr": {
+        "out": 103867,
+        "ratio": 0.012382,
+        "enc_s": 0.0364888,
+        "dec_s": 0.0177477,
+        "enc_mbps": 229.89541996448224,
+        "dec_mbps": 472.6588797421637,
+        "enc_peak": 60353643,
+        "dec_peak": 8417152,
+        "dict": 8388608
+      },
+      "size_delta_pct": -1.968,
+      "dec_ratio": 0.961,
+      "enc_ratio": 0.941,
+      "bar": "reference"
+    }
+  ]
+}
