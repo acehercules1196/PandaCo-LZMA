@@ -1,16 +1,40 @@
-/* PandaCo LZMA — public C11 streaming API (DRAFT v0.1 rev.2, 30 Dec 2026 — revised after AceBot's review)
+/* libbamboozmr — public C11 API (rev.3, 31 Dec 2026)
  *
  * Copyright (c) 2026 Benjamin Nicholas Miller (PandaCo). MIT licence.
  * Compression core based on the public-domain LZMA SDK (Igor Pavlov);
  * the SDK itself is not covered by this licence. See LICENSE.
  *
- * Design rules (docs/DESIGN.md §4):
- *  - Init once per stream, no global state, explicit allocator.
- *  - Thread-safe per stream: distinct streams may run concurrently.
- *  - A stream may be re-initialised and reused any number of times,
- *    including after an error (regression target T3 — the class of bug
- *    liblzma's MT encoder had, fixed in XZ 5.8.5).
+ * ---------------------------------------------------------------------------
+ * rev.3 — one-shot buffer-to-buffer API (replaces the rev.2 streaming draft)
+ * ---------------------------------------------------------------------------
+ * rev.2 specified a streaming interface (actions/flush/reset, reusable
+ * stream objects). It was never implemented, and the role libbamboozmr has
+ * to fill — 7ZLAF's xz_codec — is one-shot: compress a buffer, decompress a
+ * buffer, with a memory limit, an output cap and a cancel flag per call.
+ * rev.3 makes that the primary and only public surface:
+ *
+ *   - pandaco_encode(): input buffer -> BZMR stream (native format).
+ *   - pandaco_decode(): BZMR stream or legacy XZ stream -> input buffer.
+ *   - XZ is DECODE-ONLY. Encoding XZ in any new path is a defect.
+ *
+ * rev.2's streaming API (create/encode(action)/reset/destroy, custom
+ * allocators, flush points) is deferred to rev.4, not discarded; the
+ * design rules it carried (no global state, explicit errors, T3-safe
+ * reuse) still govern. The rev.2 FORMAT enum's LZMA1/LZMA2 raw formats
+ * shrink to CLI-only features; the library speaks BZMR and XZ.
+ *
+ * Stream format: docs/BZMR-STREAM.md (BZMR v1, magic "BZMR", Bamboozmr-
+ * Stream). Usability gates: docs/FULL-USABILITY-CHECKLIST.md.
+ *
+ * Conventions:
+ *  - No global state; every call is self-contained. Thread-safe: distinct
+ *    calls may run concurrently (the budgeted allocator is per-call).
  *  - All errors are explicit return codes; nothing fails silently.
+ *  - Non-OK status => *out_len bytes written are NOT meaningful (no
+ *    partial output as success). OK => output complete and verified.
+ *  - NULL options = all defaults. NULL stats = discard.
+ *  - struct_size versioning: 0 or > sizeof(struct) => treat as full size;
+ *    smaller => only the first struct_size bytes are read (forward compat).
  */
 #ifndef PANDACO_H
 #define PANDACO_H
@@ -22,135 +46,147 @@
 extern "C" {
 #endif
 
+/* ---------- export ---------- */
+#if defined(_WIN32) || defined(__CYGWIN__)
+  #ifdef BAMBOOZMR_SHARED
+    #ifdef BAMBOOZMR_BUILD
+      #define BAMBOOZMR_API __declspec(dllexport)
+    #else
+      #define BAMBOOZMR_API __declspec(dllimport)
+    #endif
+  #else
+    #define BAMBOOZMR_API
+  #endif
+  #define BAMBOOZMR_API_LOCAL
+#else
+  #define BAMBOOZMR_API __attribute__((visibility("default")))
+#endif
+
 #define PANDACO_VERSION_MAJOR 0
 #define PANDACO_VERSION_MINOR 1
 #define PANDACO_VERSION_PATCH 0
 
+/* ---------- status ---------- */
 typedef enum {
-    PANDACO_OK = 0,
-    PANDACO_STREAM_END = 1,
-    PANDACO_ERROR_ARG = -1,      /* null / invalid argument */
-    PANDACO_ERROR_FORMAT = -2,   /* corrupt or unsupported stream */
-    PANDACO_ERROR_LIMIT = -3,    /* lc/lp/pb/dict outside supported range */
-    PANDACO_ERROR_MEMORY = -4,
-    PANDACO_ERROR_STATE = -5,    /* called in wrong order for stream state */
-    PANDACO_ERROR_IO = -6
+    PANDACO_OK            = 0,
+    PANDACO_ERROR_ARG     = -1,  /* null/invalid argument or bad option value */
+    PANDACO_ERROR_FORMAT  = -2,  /* corrupt or unsupported stream (BZMR rules
+                                    R1-R8/R11-R13; XZ signature/headers/filters) */
+    PANDACO_ERROR_MEMLIMIT= -3,  /* memlimit refused: declared dict or tracked
+                                    allocation exceeded the budget (early R10
+                                    or budgeted-allocator refusal) */
+    PANDACO_ERROR_OUTPUTCAP=-4,  /* output cap: unpack_size > max_output up
+                                    front, cap hit mid-decode, or encode body
+                                    overflowed dst */
+    PANDACO_ERROR_CHECK   = -5,  /* integrity check failed: BZMR CRC-64 trailer
+                                    or XZ check (CRC32/CRC64/SHA-256) mismatch */
+    PANDACO_ERROR_CANCELLED=-6,  /* cancel flag set by the caller */
+    PANDACO_ERROR_STATE   = -7,  /* reserved for rev.4 streaming reuse */
+    PANDACO_ERROR_INTERNAL= -8   /* SDK invariant broken; should be unreachable */
 } pandaco_status;
 
+/* ---------- formats ---------- */
 typedef enum {
-    PANDACO_ACTION_RUN = 0,      /* consume/produce as much as possible */
-    PANDACO_ACTION_SYNC_FLUSH = 1, /* finish the current LZMA2 chunk so a
-                                      decoder can output everything so far */
-    PANDACO_ACTION_FULL_FLUSH = 2, /* like SYNC_FLUSH plus dictionary reset
-                                      point (LZMA2 chunk with dict reset) */
-    PANDACO_ACTION_FINISH = 3    /* flush and close the stream */
-} pandaco_action;
-
-typedef void *(*pandaco_alloc_fn)(void *opaque, size_t size);
-typedef void (*pandaco_free_fn)(void *opaque, void *ptr);
-
-typedef struct {
-    pandaco_alloc_fn alloc;
-    pandaco_free_fn free;
-    void *opaque;
-} pandaco_allocator; /* NULL in options = default malloc/free */
-
-typedef enum {
-    PANDACO_FORMAT_LZMA1 = 0,   /* raw .lzma (LZMA1) */
-    PANDACO_FORMAT_LZMA2 = 1,   /* raw LZMA2 */
-    PANDACO_FORMAT_XZ = 2       /* .xz container */
+    PANDACO_FORMAT_BZMR = 0,     /* native BamboozmrStream, magic "BZMR" */
+    PANDACO_FORMAT_XZ   = 1,     /* legacy XZ container, decode-only */
+    PANDACO_FORMAT_UNKNOWN = 2   /* neither magic (detect result) */
 } pandaco_format;
 
-/* Presets mirror the CLI: 0 = fastest, 6 = default, 9 = max (suffix 'e'
- * in the CLI sets extreme=1). Fields may be overridden individually after
- * pandaco_options_preset(). */
+/* ---------- defaults ---------- */
+#define PANDACO_DEF_MEMLIMIT   ((size_t)256 << 20)  /* 256 MiB (7ZLAF default) */
+#define PANDACO_DEF_MAX_OUTPUT ((size_t)1 << 30)    /* 1 GiB   (7ZLAF default) */
+#define PANDACO_DICT_MIN       ((size_t)4096)
+#define PANDACO_DICT_MAX_ENC   ((size_t)1 << 30)    /* 1 GiB encoder cap */
+#define PANDACO_DICT_MAX_DEC   ((size_t)0xF0000000) /* SDK kLzmaMaxHistorySize */
+
+/* ---------- stats ---------- */
 typedef struct {
-    uint32_t struct_size;   /* sizeof(pandaco_options); versioning for ABI */
-    uint32_t preset;        /* 0..9 */
-    int extreme;            /* 0/1 */
-    uint64_t dict_size;     /* 0 = preset default; full SDK range accepted,
-                               including sizes liblzma rejects */
-    uint32_t lc, lp, pb;    /* UINT32_MAX = preset default; full SDK range,
-                               lc+lp may exceed liblzma's limit of 4 */
-    uint32_t threads;       /* 0 = auto, 1 = single-threaded */
-    pandaco_format format;
-} pandaco_options;
-
-typedef struct pandaco_stream_s pandaco_stream; /* opaque */
-
-/* Fills *opt with a preset. Returns PANDACO_ERROR_ARG for a NULL opt or a
- * preset above 9, PANDACO_OK otherwise. (Changed from void in draft 2 —
- * AceBot review: a void function has no error path.) */
-pandaco_status pandaco_options_preset(pandaco_options *opt, uint32_t preset);
-
-/* Encoder */
-pandaco_status pandaco_encoder_create(pandaco_stream **out,
-                                      const pandaco_options *opt,
-                                      const pandaco_allocator *alloc);
-pandaco_status pandaco_encode(pandaco_stream *s,
-                              const uint8_t **in, size_t *in_size,
-                              uint8_t **out, size_t *out_size,
-                              pandaco_action action);
-
-/* Decoder options: the policy surface where compatibility bugs hide
- * (AceBot catalogue review). */
-typedef struct {
-    uint32_t struct_size;   /* sizeof(pandaco_decoder_options) */
-    pandaco_format format;  /* LZMA1/LZMA2/XZ, or auto-detect in the wrapper */
-    uint64_t memlimit;      /* 0 = no limit; caps header-declared dict size
-                               too, as a DoS guard */
-    uint32_t flags;         /* PANDACO_DECODE_* bitmask */
-} pandaco_decoder_options;
-
-#define PANDACO_DECODE_CONCATENATED  0x01 /* decode concatenated streams */
-#define PANDACO_DECODE_IGNORE_CHECK  0x02 /* don't verify .xz check field */
-#define PANDACO_DECODE_TELL_ANY_CHECK 0x04 /* report check type to caller */
-#define PANDACO_DECODE_STRICT        0x08 /* trailing garbage/padding is an
-                                             error, not silently ignored */
-
-/* Decoder: accepts the full SDK lc/lp/pb/dict range. */
-pandaco_status pandaco_decoder_create(pandaco_stream **out,
-                                      const pandaco_decoder_options *opt,
-                                      const pandaco_allocator *alloc);
-pandaco_status pandaco_decode(pandaco_stream *s,
-                              const uint8_t **in, size_t *in_size,
-                              uint8_t **out, size_t *out_size,
-                              pandaco_action action);
-
-/* Re-initialise an existing stream for a new job (T3: safe 1,000x+,
- * including after PANDACO_ERROR_FORMAT). Direction (encode/decode) is
- * preserved. pandaco_stream_reset() keeps the creation options;
- * pandaco_stream_reset_with_options() replaces them — encoder streams
- * take pandaco_options, decoder streams pandaco_decoder_options
- * (AceBot review point 1: T3 includes changing options between jobs).
- * If a reset returns an error, the stream is dead: destroy it, do not
- * retry the reset and do not use the stream. */
-pandaco_status pandaco_stream_reset(pandaco_stream *s);
-pandaco_status pandaco_stream_reset_with_options(pandaco_stream *s,
-                                                  const void *options);
-/* Create functions set *out = NULL on failure before returning an error.
- * pandaco_stream_destroy(NULL) is a no-op. Destroying the same stream
- * twice is a caller bug and is NOT safe. */
-void pandaco_stream_destroy(pandaco_stream *s);
-
-/* Buffer contract for pandaco_encode/pandaco_decode: *in and *out are
- * advanced and *in_size / *out_size reduced by the amounts consumed /
- * produced. Zero-size input is legal with SYNC_FLUSH/FINISH. With
- * FINISH, keep calling until PANDACO_STREAM_END; PANDACO_OK means
- * "not finished yet". At least one byte of progress is guaranteed per
- * call unless both buffers are empty/full respectively.
- *
- * Totals for --json stats and tests. Valid at any point, not only after
- * STREAM_END, so callers can report progress during long jobs. */
-typedef struct {
-    uint64_t bytes_in;
-    uint64_t bytes_out;
-    uint64_t elapsed_ns; /* measured by the caller/CLI, 0 if unset */
+    uint64_t bytes_in;    /* input bytes handed to the call */
+    uint64_t bytes_out;   /* output bytes produced (valid on OK) */
+    uint64_t mem_peak;    /* peak library-tracked allocation (budgeted allocator) */
+    uint64_t dict_size;   /* dictionary in use (encode: chosen; decode: declared) */
+    uint64_t elapsed_ns;  /* 0 unless the caller/CLI fills it */
+    pandaco_format format;/* decode: detected format; encode: always BZMR */
 } pandaco_stats;
-pandaco_status pandaco_stream_stats(const pandaco_stream *s, pandaco_stats *st);
 
-const char *pandaco_status_string(pandaco_status st);
-uint32_t pandaco_version_number(void); /* MAJOR*10000 + MINOR*100 + PATCH */
+/* ---------- encoder ---------- */
+/* Presets mirror the CLI ladder (kPresets in src/pandaco.c):
+ *   p0  dict 64 KiB  fb  8  algo fast      p5  dict 4 MiB   fb  64
+ *   p1  dict 256 KiB fb 32  algo fast      p6  dict 8 MiB   fb  64  (default)
+ *   p2  dict 1 MiB   fb 32  algo fast      p7  dict 16 MiB  fb 128
+ *   p3  dict 2 MiB   fb 32  algo normal    p8  dict 32 MiB  fb 273
+ *   p4  dict 4 MiB   fb 32  algo normal    p9  dict 64 MiB  fb 273
+ * Explicit non-sentinel fields below override the preset. */
+#define PANDACO_DEFAULT        UINT32_MAX  /* lc/lp/pb/fb sentinel */
+
+typedef struct {
+    uint32_t struct_size;     /* sizeof(pandaco_encode_options) */
+    uint32_t preset;          /* 0..9, default 6 */
+    uint64_t dict_size;       /* 0 = preset dict; UINT64_MAX = auto from input
+                                 (7ZLAF rule: next pow2 >= src_len, floor 4 KiB,
+                                 cap 1 GiB); else explicit pow2 4 KiB..1 GiB */
+    uint32_t lc, lp, pb;      /* PANDACO_DEFAULT = 3/0/2; lc+lp <= 4 */
+    uint32_t fb;              /* PANDACO_DEFAULT = preset's fb; else 5..273 */
+    uint32_t delta_dist;      /* 0 = off; 1..256 (7ZLAF clamp) */
+    uint32_t crc64;           /* 0/1: CRC-64 trailer over the original input */
+    uint64_t memlimit;        /* 0 = PANDACO_DEF_MEMLIMIT */
+    volatile int *cancel;     /* NULL = no cancel */
+} pandaco_encode_options;
+
+/* ---------- decoder ---------- */
+#define PANDACO_DECODE_STRICT_SINGLE    0x01u /* XZ: stop after the first stream;
+                                                 trailing bytes => FORMAT error */
+#define PANDACO_DECODE_STRICT_GARBAGE   0x02u /* XZ: trailing bytes after the last
+                                                 stream => FORMAT (BZMR is always
+                                                 length-exact per its header) */
+
+typedef struct {
+    uint32_t struct_size;     /* sizeof(pandaco_decode_options) */
+    uint32_t flags;           /* PANDACO_DECODE_* bitmask, 0 = defaults:
+                                 concatenated XZ allowed, garbage tolerated
+                                 (reported via stats.bytes_in) */
+    uint64_t memlimit;        /* 0 = PANDACO_DEF_MEMLIMIT; enforced on BOTH
+                                 paths via the budgeted allocator — a crafted
+                                 huge-dict header is rejected, not honoured */
+    uint64_t max_output;      /* 0 = PANDACO_DEF_MAX_OUTPUT */
+    volatile int *cancel;     /* NULL = no cancel */
+} pandaco_decode_options;
+
+/* ---------- API ---------- */
+
+/* Compress src into dst as a BZMR stream.
+ *   *dst_cap: capacity in, bytes written out. Body overflow => OUTPUT_CAP
+ *   (header not patched; dst may be dirty).
+ *   opt NULL = preset 6 (preset 6's dict, 8 MiB), no delta, no crc64,
+ *   default memlimit. The auto-dict rule requires an explicit
+ *   dict_size = UINT64_MAX; NULL options do NOT auto-size the dict.
+ *   Deterministic: identical (src, effective options) => identical bytes. */
+BAMBOOZMR_API pandaco_status pandaco_encode(const void *src, size_t src_len,
+    void *dst, size_t *dst_cap,
+    const pandaco_encode_options *opt, pandaco_stats *stats);
+
+/* Decompress a BZMR or XZ stream (format detected by magic).
+ *   *dst_cap: capacity in, bytes written out. Cap hit mid-stream => OUTPUT_CAP.
+ *   opt NULL = concatenated allowed, garbage tolerated, default limits.
+ *   OK => output complete; XZ check verified (unless the stream has none);
+ *   BZMR CRC-64 verified when flagged. */
+BAMBOOZMR_API pandaco_status pandaco_decode(const void *src, size_t src_len,
+    void *dst, size_t *dst_cap,
+    const pandaco_decode_options *opt, pandaco_stats *stats);
+
+/* Format probe: BZMR / XZ / FORMAT. No allocation, no decoding. */
+BAMBOOZMR_API pandaco_format pandaco_detect_format(const void *src, size_t src_len);
+
+/* Upper bound for pandaco_encode dst sizing (generous; exact size unknown
+ * without encoding). Returns 0 on overflow of size_t arithmetic. */
+BAMBOOZMR_API size_t pandaco_encode_bound(size_t src_len,
+    const pandaco_encode_options *opt);
+
+/* Version / diagnostics */
+BAMBOOZMR_API uint32_t pandaco_version_number(void);  /* MAJOR*10000+MINOR*100+PATCH */
+BAMBOOZMR_API const char *pandaco_version_string(void);   /* "0.1.0" */
+BAMBOOZMR_API const char *pandaco_build_string(void);     /* "libbamboozmr 0.1.0 (BZMR 1, SDK 26.07)" */
+BAMBOOZMR_API const char *pandaco_status_string(pandaco_status st);
 
 #ifdef __cplusplus
 }

@@ -22,6 +22,8 @@ same files, same dictionary, median of 5 runs.
 
 ## 3. Compatibility
 - Read/write: raw LZMA1, .lzma, LZMA2, and .xz containers (SDK XzEnc/XzDec base).
+  *(Phase 1 state: read = BZMR + XZ decode-only; write = BZMR + classic
+  .lzma/LZMA1 in the CLI. XZ writing is a legacy-envelope concern, Phase 2.)*
 - Full SDK lc/lp/pb and dictionary range, including streams liblzma rejects.
 - `pandaco --test` verifies .xz files made by xz, and xz must verify ours at
   matched settings — both directions in CI.
@@ -84,6 +86,8 @@ same files, same dictionary, median of 5 runs.
 
 ## Non-goals for v0.1
 - No new container format. Win on the existing formats first.
+  *(Superseded for the 7ZLAF role: BZMR is the new container —
+  Benjamin's decision, see the reconciliation section below.)*
 - No GUI. CLI + library only.
 
 ## Direction change, 30 Dec 2026 (Benjamin)
@@ -98,7 +102,43 @@ same files, same dictionary, median of 5 runs.
 - **No .xz container support.** The .xz format is XZ Utils' format,
   not ours; PandaCo works on raw LZMA1/LZMA2 streams and .lzma.
   Catalogue item C1 in docs/REVERSE-ENGINEERING.md is dropped.
+  *(Amended 31 Dec 2026: XZ is not written by any new code path, but it
+  is not gone either — the Phase 1 decoder carries XZ **decode-only**
+  compat so legacy 7ZLAF v5/v6 files stay readable with liblzma removed
+  entirely. C1 returns in that reduced form; see the reconciliation
+  section below.)*
 - **Native support for the 7ZLAF custom formats is a goal** (later
   milestone, after the core engine): PandaCo is the compression
   engine in the same stable as 7ZLAF Studio, and its own formats
   come before anyone else's container.
+
+## Phase 1 reconciliation, 31 Dec 2026 (Strata)
+
+What the 30 Dec 2026 scope notes and drafts became after Phase 1
+(gates G1–G10 in docs/FULL-USABILITY-CHECKLIST.md §12, all met):
+
+- **Stream names settled** (docs/stream-names-table.md): **#2 BZMR** —
+  the four-byte magic in the BZMR header; **#67 BamboozmrStream** —
+  the display name, matching the library name exactly.
+- **Container:** the native **BZMR** stream (magic `BZMR`, spec
+  docs/BZMR-STREAM.md incl. the §17 worked example) is the encode
+  format; **XZ is decode-only** (SDK XzDec-based) for legacy v5/v6.
+  Encoding XZ in any new code path is a defect.
+- **API:** pandaco.h **rev.3, one-shot** — `pandaco_encode` /
+  `pandaco_decode` with struct_size forward-compat, budgeted
+  allocator (per-call memlimit), output caps, cancel flag, and the
+  9-code status table. The rev.2 streaming API (§4 below) is deferred:
+  the 7ZLAF role compresses/decompresses whole blobs, one call each.
+- **Presets:** the §6 draft table is implemented for 0–9
+  (`kBzmrPresets`: dict 64 KiB–64 MiB, hc4/bt4 finders, fb 8–273,
+  preset 6 default) with the auto-dict rule (next pow2 ≥ src_len,
+  cap 1 GiB — the 7ZLAF rule). The `-9e`-class optimal parse and MT
+  goals remain future work, as does §2's multithreaded LZMA2.
+- **Safety (§5):** `bzmr_tests` (191 checks / 20 cases) and the
+  `bzmr_fuzz` mutation target (40,420-decode sweep, 0 fails;
+  libFuzzer-shaped entry included). ASan/UBSan CI and the MT
+  re-init torture remain.
+- **Evidence:** bench 4/4 pass bars — size within ±0.42% of liblzma,
+  decode ×0.87–0.97 (faster, not just within 25%):
+  bench/results/2026-12-31-phase1.{md,json}. Handover:
+  docs/handoffs/2026-12-31-bzmr-phase1-strata.md.

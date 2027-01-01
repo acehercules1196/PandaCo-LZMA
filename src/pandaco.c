@@ -1,9 +1,11 @@
 /* pandaco.c - PandaCo LZMA command-line tool (libbamboozmr).
  *
- * A thin, strict CLI over the LZMA SDK 26.07 encoder/decoder
- * (public domain, Igor Pavlov). Reads and writes the classic .lzma
- * format (LZMA1, properties + dictionary size + uncompressed size),
- * interoperable with the SDK baseline and `xz --format=lzma`.
+ * Formats:
+ *   bzmr  native BamboozmrStream (encode + decode; the PandaCo default)
+ *   lzma  classic .lzma LZMA1 (encode + decode; `xz --format=lzma` interop)
+ *   xz    legacy XZ container (decode-only; v5/v6 7ZLAF compatibility)
+ * The bzmr/xz paths are thin CLI shells over the libbamboozmr API;
+ * the lzma path talks to the SDK directly, as before.
  *
  * Themed like 7ZLAF's CLI (see src/cli_theme.h): DOS colours for
  * messages, the split-face banner on interactive startup
@@ -19,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <io.h>
@@ -29,17 +32,19 @@
 #else
 #include <unistd.h>
 #define PC_ISATTY(fd) isatty(fd)
-#define PC_FILENO(f) fileno(f)
+#define PC_FILENO(f) _fileno(f)
 #endif
 
 #include "LzmaEnc.h"
 #include "LzmaDec.h"
 #include "Alloc.h"
 
+#include "pandaco/pandaco.h"
+
 #include "cli_theme.h"
 #include "logo_ascii.h"
 
-#define PANDACO_VERSION "0.0.5-alpha"
+#define PANDACO_VERSION "0.1.0-alpha"
 
 static const ISzAlloc *const g_alloc_ptr = &g_Alloc;
 #define g_alloc (*g_alloc_ptr)
@@ -84,10 +89,6 @@ static void write_le64(FILE *f, uint64_t v)
 {
     for (int i = 0; i < 8; i++) fputc((int)(v >> (8 * i)) & 0xFF, f);
 }
-static int read_exact(FILE *f, unsigned char *buf, size_t n)
-{
-    return fread(buf, 1, n, f) == n;
-}
 static uint64_t get_le64(const unsigned char *b)
 {
     uint64_t v = 0;
@@ -128,35 +129,30 @@ static int do_encode(FILE *in, FILE *out, const Preset *pr, int size_known,
     return (res == SZ_OK && !fin.err && !fout.err) ? 0 : 1;
 }
 
-/* ---------- decode (also used for -t with out == NULL) ---------- */
-#define DEC_IN  (1u << 15)
+/* ---------- decode: classic .lzma LZMA1 (memory-based) ---------- */
 #define DEC_OUT (1u << 15)
-static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_bytes,
-                     int *trailing)
+static int do_decode_lzma1(const unsigned char *src, size_t src_len, FILE *out,
+                           uint64_t *in_bytes, uint64_t *out_bytes,
+                           int *trailing)
 {
-    unsigned char header[LZMA_PROPS_SIZE + 8];
-    if (!read_exact(in, header, sizeof header)) return 1;
-    uint64_t unpack_size = get_le64(header + LZMA_PROPS_SIZE);
+    if (src_len < LZMA_PROPS_SIZE + 8)
+        return 1;
+    uint64_t unpack_size = get_le64(src + LZMA_PROPS_SIZE);
     const int there_is_size = (unpack_size != (uint64_t)-1);
     uint64_t remaining = unpack_size;
 
     CLzmaDec dec;
     LzmaDec_Construct(&dec);
-    SRes res = LzmaDec_Allocate(&dec, header, LZMA_PROPS_SIZE, &g_alloc);
+    SRes res = LzmaDec_Allocate(&dec, (unsigned char *)src, LZMA_PROPS_SIZE, &g_alloc);
     if (res != SZ_OK) { LzmaDec_Free(&dec, &g_alloc); return 1; }
     LzmaDec_Init(&dec);
 
-    unsigned char in_buf[DEC_IN], out_buf[DEC_OUT];
-    size_t in_pos = 0, in_size = 0;
-    uint64_t total_in = sizeof header, total_out = 0;
+    unsigned char out_buf[DEC_OUT];
+    size_t in_pos = LZMA_PROPS_SIZE + 8;   /* past the header */
+    uint64_t total_out = 0;
     int rc = 1;
     for (;;) {
-        if (in_pos == in_size) {
-            in_size = fread(in_buf, 1, DEC_IN, in);
-            in_pos = 0;
-            total_in += in_size;
-        }
-        size_t in_processed = in_size - in_pos;
+        size_t in_processed = src_len - in_pos;
         size_t out_processed = DEC_OUT;
         ELzmaFinishMode finish = LZMA_FINISH_ANY;
         if (there_is_size && (uint64_t)out_processed > remaining) {
@@ -165,7 +161,8 @@ static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_byte
         }
         ELzmaStatus status;
         res = LzmaDec_DecodeToBuf(&dec, out_buf, &out_processed,
-                                  in_buf + in_pos, &in_processed, finish, &status);
+                                  (const unsigned char *)src + in_pos,
+                                  &in_processed, finish, &status);
         in_pos += in_processed;
         if (out_processed) {
             if (out && fwrite(out_buf, 1, out_processed, out) != out_processed) break;
@@ -175,35 +172,230 @@ static int do_decode(FILE *in, FILE *out, uint64_t *in_bytes, uint64_t *out_byte
         if (res != SZ_OK) break;
         if (there_is_size && remaining == 0) { rc = 0; break; }
         if (in_processed == 0 && out_processed == 0) {
+            /* input exhausted without a clean finish: truncated or corrupt,
+             * unless the stream ended with its mark */
             if (!there_is_size && status == LZMA_STATUS_FINISHED_WITH_MARK) rc = 0;
-            break; /* otherwise: truncated or corrupt */
-        }
-        if (in_size == 0 && in_pos == 0 && feof(in)) {
-            /* no more input will ever arrive */
-            if (!there_is_size && status == LZMA_STATUS_FINISHED_WITH_MARK) rc = 0;
-            if (there_is_size && remaining == 0) rc = 0;
-            if (rc != 0 && in_processed == 0 && out_processed == 0) break;
+            break;
         }
     }
     if (rc == 0 && trailing) {
-        /* a clean stream must end the input: anything left over,
-         * buffered or still unread, is trailing garbage (xz rejects it) */
-        *trailing = 0;
-        if (in_size > in_pos) *trailing = 1;
-        else if (fgetc(in) != EOF) *trailing = 1;
+        /* a clean stream must consume the input exactly: anything left
+         * over is trailing garbage (xz rejects it) */
+        *trailing = (in_pos < src_len) ? 1 : 0;
         if (*trailing) rc = 1;
     }
     LzmaDec_Free(&dec, &g_alloc);
-    if (in_bytes) *in_bytes = total_in;
+    if (in_bytes) *in_bytes = src_len;
     if (out_bytes) *out_bytes = total_out;
     return rc;
+}
+
+/* ---------- CLI option bundle (bzmr/xz paths) ---------- */
+typedef struct {
+    uint32_t level;        /* preset 0..9 */
+    uint64_t dict_size;    /* 0 = preset dict */
+    uint32_t lc, lp, pb, fb;   /* PANDACO_DEFAULT = preset value */
+    uint32_t delta_dist;   /* 0 = off, else 1..256 */
+    int crc64;             /* BZMR trailer (default 1) */
+    uint64_t memlimit;     /* 0 = library default */
+    uint64_t max_output;   /* 0 = library default */
+    uint32_t dec_flags;    /* PANDACO_DECODE_* */
+} CliOpts;
+
+/* ---------- helpers for the API paths ---------- */
+static unsigned char *slurp(FILE *f, size_t *out_len)
+{
+    size_t cap = 1u << 16, n = 0;
+    unsigned char *buf = (unsigned char *)malloc(cap);
+    if (!buf) return NULL;
+    for (;;) {
+        size_t r;
+        if (n == cap) {
+            unsigned char *grown;
+            if (cap > (size_t)-1 / 2) { free(buf); return NULL; }
+            cap *= 2;
+            grown = (unsigned char *)realloc(buf, cap);
+            if (!grown) { free(buf); return NULL; }
+            buf = grown;
+        }
+        r = fread(buf + n, 1, cap - n, f);
+        n += r;
+        if (r == 0) break;
+    }
+    if (ferror(f)) { free(buf); return NULL; }
+    *out_len = n;
+    return buf;
+}
+
+static uint64_t pc_now_ns(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER freq, t;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t);
+    return (uint64_t)((double)t.QuadPart / (double)freq.QuadPart * 1e9);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+static int do_encode_bzmr(FILE *in, FILE *out, const CliOpts *co,
+                          uint64_t *ib, uint64_t *ob, uint64_t *elapsed_ns)
+{
+    size_t src_len = 0;
+    unsigned char *src = slurp(in, &src_len);
+    pandaco_encode_options o;
+    size_t bound;
+    pandaco_stats stats;
+    uint64_t t0, t1;
+    pandaco_status st;
+
+    *ib = 0; *ob = 0; *elapsed_ns = 0;
+    if (!src) return PANDACO_ERROR_ARG;
+
+    memset(&o, 0, sizeof o);
+    o.struct_size = (uint32_t)sizeof o;
+    o.preset     = co->level;
+    o.dict_size  = co->dict_size;   /* 0 = preset */
+    o.lc = co->lc; o.lp = co->lp; o.pb = co->pb; o.fb = co->fb;
+    o.delta_dist = co->delta_dist;
+    o.crc64      = (uint32_t)co->crc64;
+    o.memlimit   = co->memlimit;
+
+    bound = pandaco_encode_bound(src_len, &o);
+    if (!bound) { free(src); return PANDACO_ERROR_ARG; }
+    {
+        unsigned char *dst = (unsigned char *)malloc(bound);
+        if (!dst) { free(src); return PANDACO_ERROR_MEMLIMIT; }
+        t0 = pc_now_ns();
+        st = pandaco_encode(src, src_len, dst, &bound, &o, &stats);
+        t1 = pc_now_ns();
+        if (st == PANDACO_OK) {
+            if (bound && fwrite(dst, 1, bound, out) != bound)
+                st = PANDACO_ERROR_INTERNAL;
+            *ib = src_len;
+            *ob = bound;
+        }
+        free(dst);
+    }
+    free(src);
+    *elapsed_ns = t1 - t0;
+    return (int)st;
+}
+
+/* BZMR: unpack_size is in the header (offset 8, BE) => exact buffer. */
+static int do_decode_bzmr(const unsigned char *src, size_t src_len, FILE *out,
+                          const CliOpts *co, uint64_t *ib, uint64_t *ob,
+                          uint64_t *elapsed_ns)
+{
+    uint64_t unpack = 0;
+    int i;
+    pandaco_decode_options o;
+    pandaco_stats stats;
+    unsigned char *dst;
+    size_t cap;
+    uint64_t t0, t1;
+    pandaco_status st;
+
+    *ib = src_len; *ob = 0; *elapsed_ns = 0;
+    for (i = 8; i < 16; i++)
+        unpack = (unpack << 8) | src[i];
+    if (unpack > (uint64_t)SIZE_MAX)
+        return PANDACO_ERROR_FORMAT;
+
+    cap = unpack ? (size_t)unpack : 1;
+    dst = (unsigned char *)malloc(cap);
+    if (!dst) return PANDACO_ERROR_MEMLIMIT;
+
+    memset(&o, 0, sizeof o);
+    o.struct_size = (uint32_t)sizeof o;
+    o.flags      = co->dec_flags;
+    o.memlimit   = co->memlimit;
+    o.max_output = unpack;    /* 0 => library default; else exact (R9) */
+
+    t0 = pc_now_ns();
+    st = pandaco_decode(src, src_len, dst, &cap, &o, &stats);
+    t1 = pc_now_ns();
+    if (st == PANDACO_OK) {
+        if (out && cap && fwrite(dst, 1, cap, out) != cap)
+            st = PANDACO_ERROR_INTERNAL;
+        *ob = cap;
+    }
+    free(dst);
+    *elapsed_ns = t1 - t0;
+    return (int)st;
+}
+
+/* XZ: the container carries no global output size, so the buffer grows
+ * on OUTPUTCAP (deterministic; a few retries at worst). */
+static int do_decode_xz(const unsigned char *src, size_t src_len, FILE *out,
+                        const CliOpts *co, uint64_t *ib, uint64_t *ob,
+                        uint64_t *elapsed_ns)
+{
+    size_t cap = 1u << 20;
+    const size_t cap_max = (size_t)1 << 34;   /* 16 GiB */
+    uint64_t t0, t1;
+
+    *ib = src_len; *ob = 0; *elapsed_ns = 0;
+    for (;;) {
+        pandaco_decode_options o;
+        pandaco_stats stats;
+        unsigned char *dst = (unsigned char *)malloc(cap);
+        size_t dcap = cap;
+        pandaco_status st;
+
+        if (!dst) return PANDACO_ERROR_MEMLIMIT;
+        memset(&o, 0, sizeof o);
+        o.struct_size = (uint32_t)sizeof o;
+        o.flags      = co->dec_flags;
+        o.memlimit   = co->memlimit;
+        o.max_output = cap;    /* grows with the buffer */
+
+        t0 = pc_now_ns();
+        st = pandaco_decode(src, src_len, dst, &dcap, &o, &stats);
+        t1 = pc_now_ns();
+
+        if (st == PANDACO_ERROR_OUTPUTCAP && cap < cap_max &&
+            (!co->max_output || cap < co->max_output)) {
+            free(dst);
+            cap <<= 1;
+            if (co->max_output && cap > co->max_output)
+                cap = (size_t)co->max_output;
+            continue;
+        }
+        if (st == PANDACO_OK) {
+            if (out && dcap && fwrite(dst, 1, dcap, out) != dcap)
+                st = PANDACO_ERROR_INTERNAL;
+            *ob = dcap;
+        }
+        free(dst);
+        *elapsed_ns = t1 - t0;
+        return (int)st;
+    }
 }
 
 /* ---------- CLI ---------- */
 static const char *kLongOpts[] = {
     "compress", "decompress", "test", "stdout", "keep", "force", "verbose",
-    "quiet", "json", "no-banner", "help", "version", NULL
+    "quiet", "json", "no-banner", "help", "version",
+    "format", "dict-size", "delta", "no-crc", "mem-limit", "max-output",
+    "lc", "lp", "pb", "fb", "strict", NULL
 };
+
+static int parse_u64(const char *val, uint64_t *out_v)
+{
+    char *end = NULL;
+    unsigned long long v;
+    if (!val || !*val)
+        return 0;
+    v = strtoull(val, &end, 10);
+    if (end == val || (end && *end))
+        return 0;
+    *out_v = (uint64_t)v;
+    return 1;
+}
 static void json_escape(FILE *f, const char *s)
 {
     for (; *s; s++) {
@@ -246,9 +438,17 @@ static void print_help(const pandaco_theme *t)
            t->heading, t->reset, PANDACO_VERSION);
     printf("%sUsage:%s pandaco [options] [files...]\n\n", t->group, t->reset);
     printf("  -z, --compress     compress (default)\n");
-    printf("  -d, --decompress   decompress .lzma files\n");
+    printf("  -d, --decompress   decompress .bzmr / .xz / .lzma files\n");
     printf("  -t, --test         test integrity, write nothing\n");
     printf("  -0 .. -9           preset (default -6)\n");
+    printf("      --format=N     bzmr (default) | lzma | xz (decode-only)\n");
+    printf("      --dict-size=N  dictionary size in bytes (pow2, 4 KiB..1 GiB)\n");
+    printf("      --delta=N      delta pre-filter distance 1..256 (bzmr)\n");
+    printf("      --no-crc       omit the CRC-64 trailer (bzmr)\n");
+    printf("      --mem-limit=N  memory budget in bytes (default 256 MiB)\n");
+    printf("      --max-output=N maximum decoded output in bytes (default 1 GiB)\n");
+    printf("      --lc=N --lp=N --pb=N --fb=N   LZMA parameters\n");
+    printf("      --strict       xz: reject trailing bytes / concatenated streams\n");
     printf("  -c, --stdout       write to standard output\n");
     printf("  -k, --keep         keep input files (always, in this version)\n");
     printf("  -f, --force        overwrite existing output files\n");
@@ -258,7 +458,9 @@ static void print_help(const pandaco_theme *t)
     printf("  -q, --quiet        quiet\n");
     printf("  -h, --help         this help\n");
     printf("  -V, --version      version\n");
-    printf("\nFormat: classic .lzma (LZMA1). Input files are never deleted.\n");
+    printf("\nFormats: BZMR native (encode + decode, the PandaCo default),\n");
+    printf("classic .lzma LZMA1 (encode + decode), legacy XZ (decode-only).\n");
+    printf("Input files are never deleted.\n");
 }
 
 #ifdef _WIN32
@@ -398,6 +600,12 @@ int main(int argc, char **argv)
     int mode = 'z';           /* z, d or t */
     int level = 6, to_stdout = 0, json = 0, no_banner = 0, verbose = 0, force = 0;
     int end_opts = 0;
+    char fmt = 'b';           /* b: bzmr (default), l: lzma, x: xz (decode-only) */
+    CliOpts co;
+
+    memset(&co, 0, sizeof co);
+    co.lc = co.lp = co.pb = co.fb = PANDACO_DEFAULT;
+    co.crc64 = 1;
 
     /* Pass 1: parse options only (allocation-free for early exits) */
     for (int i = 1; i < argc; i++) {
@@ -406,7 +614,17 @@ int main(int argc, char **argv)
             continue;
         if (strcmp(a, "--") == 0) { end_opts = 1; continue; }
         if (a[1] == '-') {
+            char namebuf[64];
             const char *name = a + 2;
+            const char *val = NULL;
+            const char *eq = strchr(name, '=');
+            uint64_t v;
+            if (eq && (size_t)(eq - name) < sizeof namebuf) {
+                memcpy(namebuf, name, (size_t)(eq - name));
+                namebuf[eq - name] = '\0';
+                name = namebuf;
+                val = eq + 1;
+            }
             if (strcmp(name, "compress") == 0) mode = 'z';
             else if (strcmp(name, "decompress") == 0) mode = 'd';
             else if (strcmp(name, "test") == 0) mode = 't';
@@ -417,9 +635,53 @@ int main(int argc, char **argv)
             else if (strcmp(name, "quiet") == 0) verbose = 0;
             else if (strcmp(name, "json") == 0) json = 1;
             else if (strcmp(name, "no-banner") == 0) no_banner = 1;
+            else if (strcmp(name, "strict") == 0)
+                co.dec_flags = PANDACO_DECODE_STRICT_SINGLE | PANDACO_DECODE_STRICT_GARBAGE;
+            else if (strcmp(name, "no-crc") == 0) co.crc64 = 0;
+            else if (strcmp(name, "format") == 0) {
+                if (!val) {
+                    fprintf(stderr, "pandaco: --format: needs a value (=bzmr, =lzma, =xz)\n");
+                    return 2;
+                }
+                if (!strcmp(val, "bzmr")) fmt = 'b';
+                else if (!strcmp(val, "lzma")) fmt = 'l';
+                else if (!strcmp(val, "xz")) fmt = 'x';
+                else {
+                    fprintf(stderr, "pandaco: --format: unknown format '%s'\n", val);
+                    return 2;
+                }
+            }
+            else if (strcmp(name, "dict-size") == 0) {
+                if (!parse_u64(val, &v)) { fprintf(stderr, "pandaco: --dict-size: bad value\n"); return 2; }
+                co.dict_size = v;
+            }
+            else if (strcmp(name, "delta") == 0) {
+                if (!parse_u64(val, &v) || v < 1 || v > 256) { fprintf(stderr, "pandaco: --delta: bad value (1..256)\n"); return 2; }
+                co.delta_dist = (uint32_t)v;
+            }
+            else if (strcmp(name, "mem-limit") == 0) {
+                if (!parse_u64(val, &v)) { fprintf(stderr, "pandaco: --mem-limit: bad value\n"); return 2; }
+                co.memlimit = v;
+            }
+            else if (strcmp(name, "max-output") == 0) {
+                if (!parse_u64(val, &v)) { fprintf(stderr, "pandaco: --max-output: bad value\n"); return 2; }
+                co.max_output = v;
+            }
+            else if (strcmp(name, "lc") == 0 || strcmp(name, "lp") == 0 ||
+                     strcmp(name, "pb") == 0 || strcmp(name, "fb") == 0) {
+                uint32_t *slot = strcmp(name, "lc") == 0 ? &co.lc :
+                                 strcmp(name, "lp") == 0 ? &co.lp :
+                                 strcmp(name, "pb") == 0 ? &co.pb : &co.fb;
+                if (!parse_u64(val, &v) || v > 0xFFFFFFFFu) {
+                    fprintf(stderr, "pandaco: --%s: bad value\n", name);
+                    return 2;
+                }
+                *slot = (uint32_t)v;
+            }
             else if (strcmp(name, "help") == 0) { print_help(&theme); return 0; }
             else if (strcmp(name, "version") == 0) {
-                printf("pandaco %s\n", PANDACO_VERSION); return 0;
+                printf("pandaco %s\n%s\n", PANDACO_VERSION, pandaco_build_string());
+                return 0;
             } else {
                 const char *s = suggest(name);
                 fprintf(stderr, "pandaco: unknown option '--%s'", name);
@@ -443,7 +705,9 @@ int main(int argc, char **argv)
                 case 'v': verbose = 1; break;
                 case 'q': verbose = 0; break;
                 case 'h': print_help(&theme); return 0;
-                case 'V': printf("pandaco %s\n", PANDACO_VERSION); return 0;
+                case 'V':
+                    printf("pandaco %s\n%s\n", PANDACO_VERSION, pandaco_build_string());
+                    return 0;
                 default:
                     fprintf(stderr, "pandaco: unknown option '-%c'\nTry 'pandaco --help'.\n", c);
                     return 2;
@@ -484,6 +748,15 @@ int main(int argc, char **argv)
         }
     }
 
+    co.level = (uint32_t)level;
+    if (mode == 'z' && fmt == 'x') {
+        fprintf(stderr,
+                "pandaco: --format=xz is decode-only (legacy v5/v6);\n"
+                "use --format=bzmr (native) or --format=lzma.\n");
+        filelist_free(&files);
+        return 2;
+    }
+
     int failures = 0;
     for (size_t fi = 0; fi < files.len; fi++) {
         const char *name = files.items[fi];
@@ -495,7 +768,7 @@ int main(int argc, char **argv)
         if (!use_stdin) {
             in = fopen(name, "rb");
             if (!in) { fprintf(stderr, "pandaco: %s: cannot open\n", name); failures++; continue; }
-            if (mode == 'z') {
+            if (mode == 'z' && fmt == 'l') {
                 if (fseek(in, 0, SEEK_END) == 0) {
                     long pos = ftell(in);
                     if (pos >= 0) { size_known = 1; in_size = (uint64_t)pos; }
@@ -505,13 +778,24 @@ int main(int argc, char **argv)
         }
         if (mode != 't' && !to_stdout && !use_stdin) {
             if (mode == 'z') {
-                snprintf(out_name, sizeof out_name, "%s.lzma", name);
+                snprintf(out_name, sizeof out_name, "%s%s", name,
+                         fmt == 'b' ? ".bzmr" : ".lzma");
             } else {
+                static const char *const sufs[] = { ".bzmr", ".xz", ".lzma", NULL };
                 size_t len = strlen(name);
-                if (len > 5 && strcmp(name + len - 5, ".lzma") == 0)
-                    snprintf(out_name, sizeof out_name, "%.*s", (int)(len - 5), name);
-                else {
-                    fprintf(stderr, "pandaco: %s: unknown suffix (expected .lzma); use -c\n", name);
+                int si, stripped = 0;
+                for (si = 0; sufs[si]; si++) {
+                    size_t sl = strlen(sufs[si]);
+                    if (len > sl && strcmp(name + len - sl, sufs[si]) == 0) {
+                        snprintf(out_name, sizeof out_name, "%.*s", (int)(len - sl), name);
+                        stripped = 1;
+                        break;
+                    }
+                }
+                if (!stripped) {
+                    fprintf(stderr,
+                            "pandaco: %s: unknown suffix (expected .bzmr, .xz or .lzma); use -c\n",
+                            name);
                     fclose(in); failures++; continue;
                 }
             }
@@ -527,19 +811,58 @@ int main(int argc, char **argv)
             if (!out) { fprintf(stderr, "pandaco: %s: cannot create\n", out_name); fclose(in); failures++; continue; }
         }
 
-        uint64_t ib = 0, ob = 0; int rc; int trailing = 0;
+        uint64_t ib = 0, ob = 0, el = 0;
+        int rc;
+        int trailing = 0;
+        pandaco_format detected = PANDACO_FORMAT_UNKNOWN;
+        const char *fmt_name = "?";
+
         if (mode == 'z') {
-            rc = do_encode(in, out, &kPresets[level], size_known,
-                           size_known ? in_size : 0, &ib, &ob);
+            if (fmt == 'b') {
+                fmt_name = "bzmr";
+                rc = do_encode_bzmr(in, out, &co, &ib, &ob, &el);
+            } else {
+                fmt_name = "lzma";
+                rc = do_encode(in, out, &kPresets[level], size_known,
+                               size_known ? in_size : 0, &ib, &ob);
+            }
         } else {
-            rc = do_decode(in, mode == 't' ? NULL : out, &ib, &ob, &trailing);
+            size_t src_len = 0;
+            unsigned char *src = slurp(in, &src_len);
+            if (!src) {
+                fprintf(stderr, "pandaco: %s: cannot read\n", name);
+                if (!use_stdin) fclose(in);
+                if (out_name[0]) { fclose(out); remove(out_name); }
+                failures++;
+                continue;
+            }
+            detected = pandaco_detect_format(src, src_len);
+            if (detected == PANDACO_FORMAT_BZMR) {
+                fmt_name = "bzmr";
+                rc = do_decode_bzmr(src, src_len, mode == 't' ? NULL : out,
+                                    &co, &ib, &ob, &el);
+            } else if (detected == PANDACO_FORMAT_XZ) {
+                fmt_name = "xz";
+                rc = do_decode_xz(src, src_len, mode == 't' ? NULL : out,
+                                  &co, &ib, &ob, &el);
+            } else {
+                fmt_name = "lzma";
+                rc = do_decode_lzma1(src, src_len, mode == 't' ? NULL : out,
+                                     &ib, &ob, &trailing);
+            }
+            free(src);
         }
         if (!use_stdin) fclose(in);
         if (out_name[0]) fclose(out);
         if (rc != 0) {
-            fprintf(stderr, "pandaco: %s: %s\n", name,
-                    mode == 'z' ? "compression error"
-                                : (trailing ? "trailing garbage after stream" : "data error"));
+            const char *msg;
+            if (mode == 'z' && fmt == 'l')
+                msg = "compression error";
+            else if (mode != 'z' && detected == PANDACO_FORMAT_UNKNOWN)
+                msg = trailing ? "trailing garbage after stream" : "data error";
+            else
+                msg = pandaco_status_string((pandaco_status)rc);
+            fprintf(stderr, "pandaco: %s: %s\n", name, msg);
             if (out_name[0]) remove(out_name);
             failures++;
             continue;
@@ -549,14 +872,17 @@ int main(int argc, char **argv)
             fprintf(jf, "{\"file\":\"");
             json_escape(jf, name);
             if (mode == 'z')
-                fprintf(jf, "\",\"mode\":\"compress\",\"preset\":%d,\"in\":%llu,\"out\":%llu}\n",
-                        level, (unsigned long long)ib, (unsigned long long)ob);
+                fprintf(jf, "\",\"mode\":\"compress\",\"format\":\"%s\",\"preset\":%d,\"in\":%llu,\"out\":%llu,\"elapsed_ns\":%llu}\n",
+                        fmt_name, (int)co.level,
+                        (unsigned long long)ib, (unsigned long long)ob,
+                        (unsigned long long)el);
             else
-                fprintf(jf, "\",\"mode\":\"%s\",\"in\":%llu,\"out\":%llu}\n",
-                        mode == 'd' ? "decompress" : "test",
-                        (unsigned long long)ib, (unsigned long long)ob);
+                fprintf(jf, "\",\"mode\":\"%s\",\"format\":\"%s\",\"in\":%llu,\"out\":%llu,\"elapsed_ns\":%llu}\n",
+                        mode == 'd' ? "decompress" : "test", fmt_name,
+                        (unsigned long long)ib, (unsigned long long)ob,
+                        (unsigned long long)el);
         } else if (verbose) {
-            fprintf(stderr, "%s: ok\n", name);
+            fprintf(stderr, "%s: ok (%s)\n", name, fmt_name);
         }
     }
     filelist_free(&files);
