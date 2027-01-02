@@ -55,6 +55,7 @@ target_include_directories(bamboozmr_obj
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+set_target_properties(bamboozmr_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(bamboozmr STATIC $<TARGET_OBJECTS:bamboozmr_obj>)
 target_include_directories(bamboozmr PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
@@ -71,6 +72,7 @@ target_include_directories(bamboozmr_obj_sh
 )
 target_compile_definitions(bamboozmr_obj_sh PRIVATE BAMBOOZMR_SHARED BAMBOOZMR_BUILD)
 
+set_target_properties(bamboozmr_obj_sh PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(bamboozmr_shared SHARED $<TARGET_OBJECTS:bamboozmr_obj_sh>)
 target_include_directories(bamboozmr_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
@@ -131,8 +133,12 @@ if(MSVC)
     target_compile_definitions(${tgt} PRIVATE _CRT_SECURE_NO_WARNINGS)
   endforeach()
 else()
-  foreach(tgt bamboozmr_obj pandaco bzmr_tests bzmr_fuzz)
+  foreach(tgt bamboozmr_obj bamboozmr_obj_sh pandaco bzmr_tests bzmr_fuzz bzmr_bench)
     target_compile_definitions(${tgt} PRIVATE _POSIX_C_SOURCE=200809L)
-    target_link_libraries(${tgt} pthread m)
   endforeach()
+  foreach(tgt pandaco bzmr_tests bzmr_fuzz bzmr_bench)
+    target_link_libraries(${tgt} PRIVATE pthread m)
+  endforeach()
+  target_link_libraries(bamboozmr INTERFACE pthread m)
+  target_link_libraries(bamboozmr_shared PRIVATE pthread m)
 endif()

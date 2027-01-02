@@ -32,7 +32,7 @@
 #else
 #include <unistd.h>
 #define PC_ISATTY(fd) isatty(fd)
-#define PC_FILENO(f) _fileno(f)
+#define PC_FILENO(f) fileno(f)
 #endif
 
 #include "LzmaEnc.h"

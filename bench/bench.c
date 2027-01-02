@@ -3,7 +3,7 @@
  *   bzmr_bench <file> <preset> <delta> <runs>
  *
  * Reads the file once, then times `runs` encode+decode pairs of the codec
- * calls themselves (QueryPerformanceCounter, no process/file I/O inside
+ * calls themselves (monotonic clock, no process/file I/O inside
  * the timed region), verifies the round-trip, and prints one KEY=VALUE
  * line for bench/run_bench_phase1.py to merge with its liblzma numbers.
  *
@@ -20,18 +20,28 @@
 #include <string.h>
 #include <stdint.h>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #include "pandaco/pandaco.h"
 
 static uint64_t now_ns(void)
 {
+#ifdef _WIN32
     static LARGE_INTEGER freq;
     static int have_freq = 0;
     LARGE_INTEGER t;
     if (!have_freq) { QueryPerformanceFrequency(&freq); have_freq = 1; }
     QueryPerformanceCounter(&t);
     return (uint64_t)((double)t.QuadPart * 1e9 / (double)freq.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
 }
 
 static int u64_cmp(const void *a, const void *b)
