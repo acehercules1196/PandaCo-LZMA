@@ -155,7 +155,7 @@ jobs:
           sudo apt-get install -y p7zip-full
 
       - name: Fetch LZMA SDK (scripts/fetch-sdk.sh)
-        run: ./scripts/fetch-sdk.sh
+        run: sh ./scripts/fetch-sdk.sh
 
       - name: Configure and build (CMake, Release)
         run: |
@@ -214,7 +214,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y p7zip-full
       - name: Fetch LZMA SDK (pinned, SHA-256 verified)
-        run: ./scripts/fetch-sdk.sh
+        run: sh ./scripts/fetch-sdk.sh
       - name: Supply-chain gate (vendor manifest, binary provenance, build-script scan)
         run: python3 scripts/supply_chain_gate.py
 
@@ -233,7 +233,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y p7zip-full
       - name: Fetch LZMA SDK (last network step)
-        run: ./scripts/fetch-sdk.sh
+        run: sh ./scripts/fetch-sdk.sh
       - name: Build + test with network egress blocked
         run: |
           sudo unshare --net -- sh -c '
@@ -262,7 +262,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y p7zip-full
       - name: Fetch LZMA SDK
-        run: ./scripts/fetch-sdk.sh
+        run: sh ./scripts/fetch-sdk.sh
       - name: Second Linux build and hash compare (report-only)
         run: |
           cmake -S . -B build/repro -DCMAKE_BUILD_TYPE=Release
